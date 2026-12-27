@@ -57,9 +57,9 @@ jobs:
           exe = "./dist/linux/fefcon9000-linux"
           tmp = pathlib.Path(tempfile.mkdtemp(prefix="fc9_ci_"))
           try:
-              # 1. Self-test (39/39)
+              # 1. Self-test (42/42)
               st = json.loads(subprocess.check_output([exe, "selftest", "--json"], text=True).strip().splitlines()[-1])
-              assert st["ok"] and st["failed"] == 0, st
+              assert st["ok"] and st["failed"] == 0 and st["passed"] >= 42, st
               print(f"selftest: {st['passed']}/{st['passed']} passed")
 
               # 2. Fast-hash streaming round-trip
@@ -115,6 +115,37 @@ jobs:
               subprocess.check_call([exe, "x", str(rep_arch), f"-o{rep_out}"], stdout=subprocess.DEVNULL)
               assert hashlib.sha256((rep_out / "sample.jsonl").read_bytes()).hexdigest() == sha
               print("gf(256) rs repair: PASS")
+
+              # 6. Multi-chunk Q8_0 (34B aligned) + Striped rANS round-trip (single-thread batch loop)
+              import struct
+              q8_raw = bytearray()
+              for b in range(25000):
+                  q8_raw += struct.pack("<H", 0x3400 + (b & 3)) + bytes(((b * 7 + k * 3) & 255) for k in range(32))
+              q8_src = tmp / "multi.q8"
+              q8_src.write_bytes(bytes(q8_raw))
+              q8_sha = hashlib.sha256(bytes(q8_raw)).hexdigest()
+              q8_arch = tmp / "q8.feff"; q8_out = tmp / "q8_out"
+              qj = json.loads(subprocess.check_output([exe, "a", "--profile=ai-fast", "--block=131072", "-mmt=1", str(q8_arch), str(q8_src)], text=True).strip().splitlines()[-1])
+              assert qj["ok"] and qj["chunks"] >= 4, qj
+              subprocess.check_call([exe, "x", "-mmt=1", str(q8_arch), f"-o{q8_out}"], stdout=subprocess.DEVNULL)
+              assert hashlib.sha256((q8_out / "multi.q8").read_bytes()).hexdigest() == q8_sha
+              print(f"multi-chunk Q8_0 ai-fast: PASS ({qj['chunks']} chunks, {qj['ratio_pct']}%)")
+
+              # 7. Multi-chunk WAV (16-bit stereo FCA2 continuation) round-trip
+              wav_pcm = bytearray()
+              for i in range(120000):
+                  v = ((i * 37) % 1000) - 500
+                  wav_pcm += struct.pack("<hh", v, v)
+              wav_hdr = struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", 36 + len(wav_pcm), b"WAVE", b"fmt ", 16, 1, 2, 44100, 176400, 4, 16, b"data", len(wav_pcm))
+              wav_bytes = wav_hdr + bytes(wav_pcm)
+              wav_src = tmp / "multi.wav"; wav_src.write_bytes(wav_bytes)
+              wav_sha = hashlib.sha256(wav_bytes).hexdigest()
+              wav_arch = tmp / "wav.feff"; wav_out = tmp / "wav_out"
+              wj = json.loads(subprocess.check_output([exe, "a", "-mmedia", "-mx=6", "--block=131072", "-mmt=2", str(wav_arch), str(wav_src)], text=True).strip().splitlines()[-1])
+              assert wj["ok"] and wj["chunks"] >= 3 and wj["ratio_pct"] < 50.0, wj
+              subprocess.check_call([exe, "x", "-mmt=2", str(wav_arch), f"-o{wav_out}"], stdout=subprocess.DEVNULL)
+              assert hashlib.sha256((wav_out / "multi.wav").read_bytes()).hexdigest() == wav_sha
+              print(f"multi-chunk WAV FCA2: PASS ({wj['chunks']} chunks, {wj['ratio_pct']}%)")
           finally:
               shutil.rmtree(tmp, ignore_errors=True)
           PY
