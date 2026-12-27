@@ -1,0 +1,217 @@
+{
+  "blosc2": true,
+  "models": [
+    {
+      "label": "SmolLM2-135M-Instruct (BF16 .safetensors)",
+      "file": "SmolLM2-135M-Instruct.safetensors",
+      "url": "https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct/resolve/main/model.safetensors",
+      "orig_bytes": 269060552,
+      "sha256": "5af571cbf074e6d21a03528d2330792e532ca608f24ac70a143f6b369968ab8c",
+      "results": {
+        "lz4": {
+          "bytes": 269040874,
+          "ratio_pct": 99.99,
+          "enc_ms": 170.9,
+          "dec_ms": 114.8,
+          "enc_mbs": 1501.8,
+          "dec_mbs": 2235.4
+        },
+        "zstd-3": {
+          "bytes": 210426555,
+          "ratio_pct": 78.21,
+          "enc_ms": 519.4,
+          "dec_ms": 405.1,
+          "enc_mbs": 494.0,
+          "dec_mbs": 633.4
+        },
+        "zstd-19": {
+          "bytes": 207284728,
+          "ratio_pct": 77.04,
+          "enc_ms": 94817.8,
+          "dec_ms": 819.8,
+          "enc_mbs": 2.7,
+          "dec_mbs": 313.0
+        },
+        "blosc2-zstd9(2B)": {
+          "bytes": 186389956,
+          "ratio_pct": 69.27,
+          "enc_ms": 42180.2,
+          "dec_ms": 306.4,
+          "enc_mbs": 6.1,
+          "dec_mbs": 837.5
+        },
+        "FEF-AI-FAST (6T)": {
+          "bytes": 190044552,
+          "ratio_pct": 70.63,
+          "enc_ms": 928.0,
+          "dec_ms": 633.0,
+          "enc_mbs": 276.5,
+          "dec_mbs": 405.4,
+          "pipeline": "fef-rans+ai-quant"
+        },
+        "FEF-BALANCED (6T)": {
+          "bytes": 190009040,
+          "ratio_pct": 70.62,
+          "enc_ms": 13712.0,
+          "dec_ms": 612.0,
+          "enc_mbs": 18.7,
+          "dec_mbs": 419.3,
+          "pipeline": "fef-rans+ai-quant"
+        }
+      }
+    },
+    {
+      "label": "SmolLM2-135M-Instruct (GGUF Q8_0)",
+      "file": "SmolLM2-135M-Instruct-Q8_0.gguf",
+      "url": "https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q8_0.gguf",
+      "orig_bytes": 144811360,
+      "sha256": "5a1395716f7913741cc51d98581b9b1228d80987a9f7d3664106742eb06bba83",
+      "results": {
+        "lz4": {
+          "bytes": 143800033,
+          "ratio_pct": 99.3,
+          "enc_ms": 94.3,
+          "dec_ms": 61.0,
+          "enc_mbs": 1465.0,
+          "dec_mbs": 2265.6
+        },
+        "zstd-3": {
+          "bytes": 137319484,
+          "ratio_pct": 94.83,
+          "enc_ms": 372.9,
+          "dec_ms": 186.0,
+          "enc_mbs": 370.3,
+          "dec_mbs": 742.4
+        },
+        "zstd-19": {
+          "bytes": 137178726,
+          "ratio_pct": 94.73,
+          "enc_ms": 30555.9,
+          "dec_ms": 207.3,
+          "enc_mbs": 4.5,
+          "dec_mbs": 666.3
+        },
+        "FEF-AI-FAST (6T)": {
+          "bytes": 140759049,
+          "ratio_pct": 97.2,
+          "enc_ms": 679.0,
+          "dec_ms": 339.0,
+          "enc_mbs": 203.4,
+          "dec_mbs": 407.4,
+          "pipeline": "fef-rans+ai-quant"
+        },
+        "FEF-BALANCED (6T)": {
+          "bytes": 136664150,
+          "ratio_pct": 94.37,
+          "enc_ms": 9310.0,
+          "dec_ms": 1967.0,
+          "enc_mbs": 14.8,
+          "dec_mbs": 70.2,
+          "pipeline": "fef-hyper+ai-quant"
+        }
+      }
+    },
+    {
+      "label": "SmolLM2-135M-Instruct (GGUF Q4_0)",
+      "file": "SmolLM2-135M-Instruct-Q4_0.gguf",
+      "url": "https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q4_0.gguf",
+      "orig_bytes": 91893088,
+      "sha256": "bcc3af2849ad6095af57e9b5cd43775256efdc66e306acb529172f92d0c04b03",
+      "results": {
+        "lz4": {
+          "bytes": 90883280,
+          "ratio_pct": 98.9,
+          "enc_ms": 60.8,
+          "dec_ms": 39.4,
+          "enc_mbs": 1441.2,
+          "dec_mbs": 2225.6
+        },
+        "zstd-3": {
+          "bytes": 85614106,
+          "ratio_pct": 93.17,
+          "enc_ms": 225.2,
+          "dec_ms": 122.6,
+          "enc_mbs": 389.2,
+          "dec_mbs": 714.8
+        },
+        "zstd-19": {
+          "bytes": 85561148,
+          "ratio_pct": 93.11,
+          "enc_ms": 19558.1,
+          "dec_ms": 138.1,
+          "enc_mbs": 4.5,
+          "dec_mbs": 634.4
+        },
+        "FEF-AI-FAST (6T)": {
+          "bytes": 87881027,
+          "ratio_pct": 95.63,
+          "enc_ms": 435.0,
+          "dec_ms": 237.0,
+          "enc_mbs": 201.5,
+          "dec_mbs": 369.8,
+          "pipeline": "fef-rans+ai-quant"
+        },
+        "FEF-BALANCED (6T)": {
+          "bytes": 84811208,
+          "ratio_pct": 92.29,
+          "enc_ms": 4982.0,
+          "dec_ms": 1267.0,
+          "enc_mbs": 17.6,
+          "dec_mbs": 69.2,
+          "pipeline": "fef-hyper+ai-quant"
+        }
+      }
+    },
+    {
+      "label": "SmolLM2-135M-Instruct (GGUF Q4_K_M)",
+      "file": "SmolLM2-135M-Instruct-Q4_K_M.gguf",
+      "url": "https://huggingface.co/bartowski/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q4_K_M.gguf",
+      "orig_bytes": 105454432,
+      "sha256": "2e8040ceae7815abe0dcb3540b9995eaa1fa0d2ca9e797d0a635ae4433c68c2d",
+      "results": {
+        "lz4": {
+          "bytes": 104444104,
+          "ratio_pct": 99.04,
+          "enc_ms": 68.9,
+          "dec_ms": 45.2,
+          "enc_mbs": 1459.2,
+          "dec_mbs": 2223.8
+        },
+        "zstd-3": {
+          "bytes": 102068644,
+          "ratio_pct": 96.79,
+          "enc_ms": 317.8,
+          "dec_ms": 71.2,
+          "enc_mbs": 316.4,
+          "dec_mbs": 1412.7
+        },
+        "zstd-19": {
+          "bytes": 101938753,
+          "ratio_pct": 96.67,
+          "enc_ms": 21777.6,
+          "dec_ms": 73.5,
+          "enc_mbs": 4.6,
+          "dec_mbs": 1368.1
+        },
+        "FEF-AI-FAST (6T)": {
+          "bytes": 103224049,
+          "ratio_pct": 97.88,
+          "enc_ms": 447.0,
+          "dec_ms": 220.0,
+          "enc_mbs": 225.0,
+          "dec_mbs": 457.1,
+          "pipeline": "store+none"
+        },
+        "FEF-BALANCED (6T)": {
+          "bytes": 101648413,
+          "ratio_pct": 96.39,
+          "enc_ms": 5781.0,
+          "dec_ms": 801.0,
+          "enc_mbs": 17.4,
+          "dec_mbs": 125.6,
+          "pipeline": "store+none"
+        }
+      }
+    }
+  ]
+}

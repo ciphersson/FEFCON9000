@@ -9,45 +9,52 @@
       "zstd-3": {
         "bytes": 7772946,
         "ratio_pct": 92.66,
-        "enc_ms": 19.9,
-        "dec_ms": 12.3
+        "enc_ms": 21.2,
+        "dec_ms": 12.2
       },
       "zstd-19": {
         "bytes": 7769855,
         "ratio_pct": 92.62,
-        "enc_ms": 1309.7,
-        "dec_ms": 10.7
+        "enc_ms": 1331.9,
+        "dec_ms": 12.7
       },
       "shuf(4B)+zstd-19": {
         "bytes": 7005851,
         "ratio_pct": 83.52,
-        "enc_ms": 1687.5,
-        "dec_ms": 15.7
+        "enc_ms": 1709.2,
+        "dec_ms": 15.8
       },
       "blosc2-zstd9(4B)": {
         "bytes": 7100529,
         "ratio_pct": 84.64,
-        "enc_ms": 918.7,
-        "dec_ms": 6.5
+        "enc_ms": 932.1,
+        "dec_ms": 6.4
       },
       "lzma-6": {
         "bytes": 7726880,
         "ratio_pct": 92.11,
-        "enc_ms": 2057.5,
-        "dec_ms": 388.0
+        "enc_ms": 2051.1,
+        "dec_ms": 387.9
+      },
+      "FEF-AI-FAST (6T)": {
+        "bytes": 7146520,
+        "ratio_pct": 85.19,
+        "enc_ms": 31.0,
+        "dec_ms": 19.0,
+        "pipeline": "fef-rans+bemt32"
       },
       "FEF-HYPER (6T)": {
-        "bytes": 7264550,
-        "ratio_pct": 86.6,
-        "enc_ms": 519.0,
-        "dec_ms": 188.0,
-        "pipeline": "fef-hyper+bemt32"
+        "bytes": 7146601,
+        "ratio_pct": 85.19,
+        "enc_ms": 523.0,
+        "dec_ms": 63.0,
+        "pipeline": "fef-rans+bemt32"
       },
       "FEF-AI (6T)": {
         "bytes": 7120796,
         "ratio_pct": 84.89,
-        "enc_ms": 3541.0,
-        "dec_ms": 2818.0,
+        "enc_ms": 3080.0,
+        "dec_ms": 2514.0,
         "pipeline": "fef-ai+bemt32"
       }
     },
@@ -56,45 +63,52 @@
       "zstd-3": {
         "bytes": 6537993,
         "ratio_pct": 77.94,
-        "enc_ms": 15.6,
+        "enc_ms": 16.2,
         "dec_ms": 13.2
       },
       "zstd-19": {
         "bytes": 6426264,
         "ratio_pct": 76.61,
-        "enc_ms": 2265.9,
-        "dec_ms": 26.0
+        "enc_ms": 2308.1,
+        "dec_ms": 25.3
       },
       "shuf(2B)+zstd-19": {
         "bytes": 5728611,
         "ratio_pct": 68.29,
-        "enc_ms": 3080.7,
-        "dec_ms": 27.3
+        "enc_ms": 2668.1,
+        "dec_ms": 27.0
       },
       "blosc2-zstd9(2B)": {
         "bytes": 5785966,
         "ratio_pct": 68.97,
-        "enc_ms": 1519.0,
+        "enc_ms": 1442.9,
         "dec_ms": 10.0
       },
       "lzma-6": {
         "bytes": 5947160,
         "ratio_pct": 70.9,
-        "enc_ms": 3125.0,
-        "dec_ms": 310.2
+        "enc_ms": 2989.3,
+        "dec_ms": 286.1
+      },
+      "FEF-AI-FAST (6T)": {
+        "bytes": 5903141,
+        "ratio_pct": 70.37,
+        "enc_ms": 27.0,
+        "dec_ms": 19.0,
+        "pipeline": "fef-rans+ai-quant"
       },
       "FEF-HYPER (6T)": {
-        "bytes": 6019482,
-        "ratio_pct": 71.76,
-        "enc_ms": 496.0,
-        "dec_ms": 164.0,
-        "pipeline": "fef-hyper+ai-quant"
+        "bytes": 5903222,
+        "ratio_pct": 70.37,
+        "enc_ms": 484.0,
+        "dec_ms": 65.0,
+        "pipeline": "fef-rans+ai-quant"
       },
       "FEF-AI (6T)": {
         "bytes": 5772874,
         "ratio_pct": 68.82,
-        "enc_ms": 3005.0,
-        "dec_ms": 2405.0,
+        "enc_ms": 2810.0,
+        "dec_ms": 2224.0,
         "pipeline": "fef-ai+ai-quant"
       }
     },
@@ -103,34 +117,41 @@
       "zstd-3": {
         "bytes": 3831508,
         "ratio_pct": 91.35,
-        "enc_ms": 7.7,
+        "enc_ms": 7.4,
         "dec_ms": 5.9
       },
       "zstd-19": {
         "bytes": 3832743,
         "ratio_pct": 91.38,
-        "enc_ms": 580.3,
-        "dec_ms": 6.1
+        "enc_ms": 545.9,
+        "dec_ms": 6.6
       },
       "lzma-6": {
         "bytes": 3815776,
         "ratio_pct": 90.98,
-        "enc_ms": 928.0,
-        "dec_ms": 195.3
+        "enc_ms": 874.6,
+        "dec_ms": 191.9
+      },
+      "FEF-AI-FAST (6T)": {
+        "bytes": 3861383,
+        "ratio_pct": 92.06,
+        "enc_ms": 17.0,
+        "dec_ms": 12.0,
+        "pipeline": "fef-rans+ai-quant"
       },
       "FEF-HYPER (6T)": {
-        "bytes": 4194578,
-        "ratio_pct": 100.01,
-        "enc_ms": 292.0,
-        "dec_ms": 32.0,
-        "pipeline": "store+none"
+        "bytes": 3742628,
+        "ratio_pct": 89.23,
+        "enc_ms": 281.0,
+        "dec_ms": 97.0,
+        "pipeline": "fef-hyper+ai-quant"
       },
       "FEF-AI (6T)": {
-        "bytes": 4194715,
-        "ratio_pct": 100.01,
-        "enc_ms": 1663.0,
-        "dec_ms": 33.0,
-        "pipeline": "store+none"
+        "bytes": 3737227,
+        "ratio_pct": 89.1,
+        "enc_ms": 1562.0,
+        "dec_ms": 1238.0,
+        "pipeline": "fef-ai+ai-quant"
       }
     },
     "GGUF Q4_0 4 MiB": {
@@ -138,34 +159,41 @@
       "zstd-3": {
         "bytes": 3773261,
         "ratio_pct": 89.96,
-        "enc_ms": 8.2,
-        "dec_ms": 6.4
+        "enc_ms": 7.6,
+        "dec_ms": 6.5
       },
       "zstd-19": {
         "bytes": 3730166,
         "ratio_pct": 88.93,
-        "enc_ms": 659.2,
-        "dec_ms": 6.8
+        "enc_ms": 630.1,
+        "dec_ms": 6.6
       },
       "lzma-6": {
         "bytes": 3661156,
         "ratio_pct": 87.29,
-        "enc_ms": 971.0,
-        "dec_ms": 188.5
+        "enc_ms": 960.7,
+        "dec_ms": 186.2
+      },
+      "FEF-AI-FAST (6T)": {
+        "bytes": 3653965,
+        "ratio_pct": 87.12,
+        "enc_ms": 17.0,
+        "dec_ms": 13.0,
+        "pipeline": "fef-rans+ai-quant"
       },
       "FEF-HYPER (6T)": {
-        "bytes": 4111110,
-        "ratio_pct": 98.02,
-        "enc_ms": 293.0,
-        "dec_ms": 105.0,
+        "bytes": 3545222,
+        "ratio_pct": 84.53,
+        "enc_ms": 260.0,
+        "dec_ms": 93.0,
         "pipeline": "fef-hyper+ai-quant"
       },
       "FEF-AI (6T)": {
-        "bytes": 4118200,
-        "ratio_pct": 98.19,
-        "enc_ms": 1659.0,
-        "dec_ms": 87.0,
-        "pipeline": "fef-hyper+ai-quant"
+        "bytes": 3552793,
+        "ratio_pct": 84.71,
+        "enc_ms": 1563.0,
+        "dec_ms": 1161.0,
+        "pipeline": "fef-ai+ai-quant"
       }
     },
     "Safetensors 8 MiB": {
@@ -173,46 +201,53 @@
       "zstd-3": {
         "bytes": 7155843,
         "ratio_pct": 85.3,
-        "enc_ms": 19.9,
-        "dec_ms": 12.9
+        "enc_ms": 17.9,
+        "dec_ms": 12.8
       },
       "zstd-19": {
         "bytes": 7153080,
         "ratio_pct": 85.27,
-        "enc_ms": 1656.7,
-        "dec_ms": 13.7
+        "enc_ms": 1615.3,
+        "dec_ms": 13.6
       },
       "shuf(2B)+zstd-19": {
         "bytes": 6547697,
         "ratio_pct": 78.05,
-        "enc_ms": 1806.7,
-        "dec_ms": 24.1
+        "enc_ms": 1831.7,
+        "dec_ms": 23.8
       },
       "blosc2-zstd9(2B)": {
         "bytes": 6607687,
         "ratio_pct": 78.77,
-        "enc_ms": 1048.7,
-        "dec_ms": 8.1
+        "enc_ms": 1064.0,
+        "dec_ms": 8.0
       },
       "lzma-6": {
         "bytes": 6850232,
         "ratio_pct": 81.66,
-        "enc_ms": 2304.9,
-        "dec_ms": 340.3
+        "enc_ms": 2327.3,
+        "dec_ms": 340.8
+      },
+      "FEF-AI-FAST (6T)": {
+        "bytes": 6524956,
+        "ratio_pct": 77.78,
+        "enc_ms": 33.0,
+        "dec_ms": 20.0,
+        "pipeline": "fef-rans+bemt32"
       },
       "FEF-HYPER (6T)": {
-        "bytes": 6668683,
-        "ratio_pct": 79.49,
-        "enc_ms": 497.0,
-        "dec_ms": 173.0,
-        "pipeline": "fef-hyper+ai-tensor"
+        "bytes": 6524954,
+        "ratio_pct": 77.78,
+        "enc_ms": 513.0,
+        "dec_ms": 65.0,
+        "pipeline": "fef-rans+bemt32"
       },
       "FEF-AI (6T)": {
-        "bytes": 6430911,
-        "ratio_pct": 76.66,
-        "enc_ms": 3194.0,
-        "dec_ms": 2274.0,
-        "pipeline": "fef-ai+ai-tensor"
+        "bytes": 6446985,
+        "ratio_pct": 76.85,
+        "enc_ms": 2918.0,
+        "dec_ms": 2348.0,
+        "pipeline": "fef-ai+bemt32"
       }
     }
   },
@@ -222,27 +257,27 @@
       "FLAC": {
         "bytes": 1088127,
         "ratio_pct": 25.94,
-        "enc_ms": 100.1,
-        "dec_ms": 20.7
+        "enc_ms": 98.7,
+        "dec_ms": 21.1
       },
       "zstd-19": {
         "bytes": 3848894,
         "ratio_pct": 91.76,
-        "enc_ms": 658.5,
-        "dec_ms": 13.4
+        "enc_ms": 664.3,
+        "dec_ms": 11.3
       },
       "lzma-6": {
         "bytes": 3388288,
         "ratio_pct": 80.78,
-        "enc_ms": 871.4,
-        "dec_ms": 191.8
+        "enc_ms": 876.8,
+        "dec_ms": 189.8
       },
       "FEF-MEDIA (6T)": {
-        "bytes": 3324616,
-        "ratio_pct": 79.26,
-        "enc_ms": 1497.0,
-        "dec_ms": 1253.0,
-        "pipeline": "fef-media+none"
+        "bytes": 1162774,
+        "ratio_pct": 27.72,
+        "enc_ms": 327.0,
+        "dec_ms": 53.0,
+        "pipeline": "fef-ultra+audio-ms-lpc"
       }
     },
     "WAV 24-bit 4 MiB": {
@@ -250,27 +285,27 @@
       "FLAC": {
         "bytes": 1033253,
         "ratio_pct": 24.63,
-        "enc_ms": 76.3,
-        "dec_ms": 17.5
+        "enc_ms": 75.4,
+        "dec_ms": 17.1
       },
       "zstd-19": {
         "bytes": 4121187,
         "ratio_pct": 98.26,
-        "enc_ms": 489.6,
+        "enc_ms": 491.9,
         "dec_ms": 6.1
       },
       "lzma-6": {
         "bytes": 3885856,
         "ratio_pct": 92.65,
-        "enc_ms": 814.3,
-        "dec_ms": 198.4
+        "enc_ms": 821.0,
+        "dec_ms": 199.3
       },
       "FEF-MEDIA (6T)": {
-        "bytes": 3781753,
-        "ratio_pct": 90.16,
-        "enc_ms": 1537.0,
-        "dec_ms": 1282.0,
-        "pipeline": "fef-media+none"
+        "bytes": 1182808,
+        "ratio_pct": 28.2,
+        "enc_ms": 336.0,
+        "dec_ms": 65.0,
+        "pipeline": "fef-ultra+audio-ms-lpc"
       }
     }
   },
@@ -280,27 +315,27 @@
       "PNG-9 opt": {
         "bytes": 720574,
         "ratio_pct": 17.18,
-        "enc_ms": 1731.7,
-        "dec_ms": 21.4
+        "enc_ms": 1707.4,
+        "dec_ms": 22.3
       },
       "zstd-19": {
         "bytes": 599470,
         "ratio_pct": 14.3,
-        "enc_ms": 1560.3,
+        "enc_ms": 1567.6,
         "dec_ms": 4.9
       },
       "lzma-6": {
         "bytes": 398712,
         "ratio_pct": 9.51,
-        "enc_ms": 2308.6,
-        "dec_ms": 73.7
+        "enc_ms": 2333.8,
+        "dec_ms": 73.9
       },
       "FEF-MEDIA (6T)": {
-        "bytes": 369986,
-        "ratio_pct": 8.82,
-        "enc_ms": 1405.0,
-        "dec_ms": 1225.0,
-        "pipeline": "fef-media+none"
+        "bytes": 503546,
+        "ratio_pct": 12.01,
+        "enc_ms": 326.0,
+        "dec_ms": 53.0,
+        "pipeline": "fef-ultra+video-paeth"
       }
     }
   },
@@ -309,35 +344,35 @@
     "aggregate": {
       "FEF-STREAM fast-hash (6T)": {
         "bytes": 100038628,
-        "enc_ms": 597.0,
+        "enc_ms": 592.0,
         "dec_ms": 377.0,
         "ratio_pct": 47.2,
-        "enc_mbs": 338.6,
+        "enc_mbs": 341.4,
         "dec_mbs": 536.1
       },
       "lz4": {
         "bytes": 100914799,
-        "enc_ms": 404.70479999203235,
-        "dec_ms": 143.40740005718544,
+        "enc_ms": 413.62250002566725,
+        "dec_ms": 142.36689993413165,
         "ratio_pct": 47.62,
-        "enc_mbs": 499.4,
-        "dec_mbs": 1409.4
+        "enc_mbs": 488.7,
+        "dec_mbs": 1419.7
       },
       "zstd-1": {
         "bytes": 73229468,
-        "enc_ms": 617.009199981112,
-        "dec_ms": 257.3596000438556,
+        "enc_ms": 617.0624000951648,
+        "dec_ms": 259.4675999134779,
         "ratio_pct": 34.55,
         "enc_mbs": 327.6,
-        "dec_mbs": 785.4
+        "dec_mbs": 779.0
       },
       "zlib-1": {
         "bytes": 77246811,
-        "enc_ms": 2952.8074999689125,
-        "dec_ms": 706.9379999884404,
+        "enc_ms": 2959.956100094132,
+        "dec_ms": 712.5462997937575,
         "ratio_pct": 36.45,
-        "enc_mbs": 68.5,
-        "dec_mbs": 285.9
+        "enc_mbs": 68.3,
+        "dec_mbs": 283.7
       }
     }
   }

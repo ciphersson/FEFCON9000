@@ -295,7 +295,11 @@ def main():
             for k, fn in candidates:
                 cb, em, dm = fn()
                 row[k] = {"bytes": cb, "ratio_pct": round(cb * 100.0 / orig, 2), "enc_ms": round(em, 1), "dec_ms": round(dm, 1)}
-            for flbl, args in [("FEF-HYPER (6T)", ["-mbalanced", "-mx=6", "--block=1048576", "-mmt=6"]), ("FEF-AI (6T)", ["-mx=7", "-mmt=6"])]:
+            for flbl, args in [
+                ("FEF-AI-FAST (6T)", ["--profile=ai-fast", "-mmt=6"]),
+                ("FEF-HYPER (6T)", ["-mbalanced", "-mx=6", "--block=1048576", "-mmt=6"]),
+                ("FEF-AI (6T)", ["-mx=7", "-mmt=6"]),
+            ]:
                 cb, em, dm, pipe = run_fc9(fp, tmp, h, args, ["-mmt=6"], flbl.replace(" ", "_"))
                 row[flbl] = {"bytes": cb, "ratio_pct": round(cb * 100.0 / orig, 2), "enc_ms": round(em, 1), "dec_ms": round(dm, 1), "pipeline": pipe}
             results["tensors"][label] = row
