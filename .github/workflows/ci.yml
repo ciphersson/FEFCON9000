@@ -1,0 +1,120 @@
+name: CI (Build & Verify Linux)
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  build-and-test-linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout FEFCON9000
+        uses: actions/checkout@v4
+
+      - name: Checkout FEF9 compiler
+        uses: actions/checkout@v4
+        with:
+          repository: ciphersson/FEF9
+          path: _deps/FEF9
+
+      - name: Install Rust toolchain and clang
+        run: |
+          rustup update stable
+          sudo apt-get update
+          sudo apt-get install -y clang gcc
+
+      - name: Cache fef9c build
+        uses: actions/cache@v4
+        with:
+          path: _deps/FEF9/fef9c/target
+          key: fef9c-${{ hashFiles('_deps/FEF9/fef9c/Cargo.toml', '_deps/FEF9/fef9c/src/**') }}
+
+      - name: Build fef9c compiler
+        run: |
+          cd _deps/FEF9/fef9c
+          cargo build --release
+
+      - name: Check and lint FEFCON9000
+        run: |
+          FEF9C="$PWD/_deps/FEF9/fef9c/target/release/fef9c"
+          "$FEF9C" check src/main_linux.fef9
+          "$FEF9C" lint src/main_linux.fef9
+
+      - name: Build native Linux binary
+        run: |
+          export FEF9C="$PWD/_deps/FEF9/fef9c/target/release/fef9c"
+          chmod +x scripts/build_linux.sh
+          ./scripts/build_linux.sh
+
+      - name: End-to-end verification (selftest, fast-hash, dedup, Bloom RAG, GF(256) repair)
+        run: |
+          python3 - <<'PY'
+          import hashlib, json, pathlib, random, shutil, subprocess, tempfile
+
+          exe = "./dist/linux/fefcon9000-linux"
+          tmp = pathlib.Path(tempfile.mkdtemp(prefix="fc9_ci_"))
+          try:
+              # 1. Self-test (39/39)
+              st = json.loads(subprocess.check_output([exe, "selftest", "--json"], text=True).strip().splitlines()[-1])
+              assert st["ok"] and st["failed"] == 0, st
+              print(f"selftest: {st['passed']}/{st['passed']} passed")
+
+              # 2. Fast-hash streaming round-trip
+              src = tmp / "sample.jsonl"
+              data = (b'{"role":"assistant","content":"CI fast-hash streaming verification line."}\n' * 8000)
+              src.write_bytes(data)
+              sha = hashlib.sha256(data).hexdigest()
+              af = tmp / "fast.feff"; out_f = tmp / "out_fast"
+              aj = json.loads(subprocess.check_output([exe, "a", "-mstream", "-mmt=2", str(af), str(src)], text=True).strip().splitlines()[-1])
+              assert aj["ok"] and aj["fast_hash"] is True, aj
+              xj = json.loads(subprocess.check_output([exe, "x", "-mmt=2", str(af), f"-o{out_f}"], text=True).strip().splitlines()[-1])
+              assert xj["ok"] and xj["xxh64_verified"] is True, xj
+              assert hashlib.sha256((out_f / "sample.jsonl").read_bytes()).hexdigest() == sha
+              print("fast-hash stream round-trip: PASS")
+
+              # 3. Bloom-128 RAG search (--ai-index)
+              rag = tmp / "rag.feff"
+              parts = []
+              for i in range(10):
+                  needle = "CI_UNIQUE_BLOOM_NEEDLE_2026" if i == 6 else f"ordinary_topic_{i}"
+                  parts.append((f'{{"chunk":{i},"text":"{needle}"}}\n' + "filler record line data\n" * 2800)[:65536])
+              rag_src = tmp / "rag.jsonl"
+              rag_src.write_text("".join(parts), encoding="utf-8")
+              subprocess.check_call([exe, "a", "-mstream", "--ai-index", "--block=65536", str(rag), str(rag_src)], stdout=subprocess.DEVNULL)
+              sj = json.loads(subprocess.check_output([exe, "search", str(rag), "CI_UNIQUE_BLOOM_NEEDLE_2026"], text=True).strip().splitlines()[-1])
+              assert sj["ok"] and sj["bloom_active"] and sj["matches_count"] == 1 and sj["chunks_skipped_bloom"] >= 7, sj
+              print(f"bloom search: PASS (skipped {sj['chunks_skipped_bloom']}/{sj['chunks_total']})")
+
+              # 4. FastCDC dedup round-trip
+              rng = random.Random(42)
+              blob = bytes(rng.getrandbits(8) for _ in range(160000))
+              dd_src = tmp / "dd.bin"
+              dd_raw = blob + b"SHIFT_1234567" * 9 + blob
+              dd_src.write_bytes(dd_raw)
+              dd_arch = tmp / "dd.feff"; dd_out = tmp / "dd_out"
+              dj = json.loads(subprocess.check_output([exe, "a", "--dedup", "-mstream", str(dd_arch), str(dd_src)], text=True).strip().splitlines()[-1])
+              assert dj["ok"] and dj["dedup_chunks_saved"] > 0, dj
+              subprocess.check_call([exe, "x", str(dd_arch), f"-o{dd_out}"], stdout=subprocess.DEVNULL)
+              assert hashlib.sha256((dd_out / "dd.bin").read_bytes()).hexdigest() == hashlib.sha256(dd_raw).hexdigest()
+              print(f"fastcdc dedup: PASS (saved {dj['dedup_chunks_saved']} chunks)")
+
+              # 5. GF(256) Cauchy RS self-healing recovery
+              rec_arch = tmp / "rec.feff"; bad_arch = tmp / "bad.feff"; rep_arch = tmp / "rep.feff"; rep_out = tmp / "rep_out"
+              subprocess.check_call([exe, "a", "--recovery=20", "-mstream", "--full-hash", str(rec_arch), str(src)], stdout=subprocess.DEVNULL)
+              raw = bytearray(rec_arch.read_bytes())
+              for i in range(48):
+                  raw[256 + i] ^= 0x55
+              bad_arch.write_bytes(raw)
+              bad_rc = subprocess.run([exe, "t", str(bad_arch)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+              assert bad_rc != 0, "Expected test to fail on corrupted archive"
+              rj = json.loads(subprocess.check_output([exe, "repair", str(bad_arch), f"-o{rep_arch}"], text=True).strip().splitlines()[-1])
+              assert rj["ok"] and rj["repaired"] and rj["sha256_verified"], rj
+              subprocess.check_call([exe, "x", str(rep_arch), f"-o{rep_out}"], stdout=subprocess.DEVNULL)
+              assert hashlib.sha256((rep_out / "sample.jsonl").read_bytes()).hexdigest() == sha
+              print("gf(256) rs repair: PASS")
+          finally:
+              shutil.rmtree(tmp, ignore_errors=True)
+          PY
