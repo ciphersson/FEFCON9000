@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# FEFCON9000 v3.0.0 - Native Linux Build Script (x86_64)
+# FEFCON9000 v0.1.0-alpha - Native Linux Build Script (x86_64)
 # Author: Frank Forrester (http://frankforrester.com)
 # GitHub: https://github.com/ciphersson | FEF9: https://github.com/ciphersson/FEF9
 set -euo pipefail

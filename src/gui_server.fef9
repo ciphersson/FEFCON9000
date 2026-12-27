@@ -494,6 +494,11 @@ fn fc9_bg_job_worker(_unused: i64) -> i64
             opts.codec_id = 7
             opts.xform_id = 0
             opts.level = 1
+            opts.fast_hash = true
+            opts.ai_index = false
+        } else if opts.codec_id == 7 {
+            opts.fast_hash = true
+            opts.ai_index = false
         } else if fc9_str_eq(prof_s.as_str(), "max") {
             opts.codec_id = 4
             opts.level = 8
@@ -725,7 +730,7 @@ pub fn fc9_run_gui_server_ex(port: i32, open_window: bool, open_file: &str) -> i
             let gpu_cu = fc9_gpu_compute_units()
             let gpu_en = fc9_gpu_is_enabled()
             let mut resp = String::with_capacity(320)
-            resp.push_str("{\"ok\":true,\"name\":\"FEFCON9000\",\"version\":\"3.0.0\",\"language\":\"FEF9\",\"author_url\":\"http://frankforrester.com\",\"github_url\":\"https://github.com/ciphersson\",\"fef9_github\":\"https://github.com/ciphersson/FEF9\",\"gpu_available\":")
+            resp.push_str("{\"ok\":true,\"name\":\"FEFCON9000\",\"version\":\"0.1.0-alpha\",\"language\":\"FEF9\",\"author_url\":\"http://frankforrester.com\",\"github_url\":\"https://github.com/ciphersson\",\"fef9_github\":\"https://github.com/ciphersson/FEF9\",\"gpu_available\":")
             resp.push_bool(gpu_ok)
             resp.push_str(",\"gpu_enabled\":")
             resp.push_bool(gpu_en)

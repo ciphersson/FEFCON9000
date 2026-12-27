@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# FEFCON9000 v3.0.0 - Cross-Platform Linux User-Space Installer (Zero Root Required)
+# FEFCON9000 v0.1.0-alpha - Cross-Platform Linux User-Space Installer (Zero Root Required)
 # Author: Frank Forrester (http://frankforrester.com)
 # GitHub: https://github.com/ciphersson | FEF9: https://github.com/ciphersson/FEF9
 set -euo pipefail
@@ -27,7 +27,7 @@ cp -f "$ROOT/assets/fefcon9000.ico" "$SHARE_DIR/" 2>/dev/null || true
 cat > "$APP_DIR/fefcon9000.desktop" <<EOF
 [Desktop Entry]
 Name=FEFCON9000
-Comment=Universal & AI/LLM Compression Suite (100% Pure FEF9)
+Comment=Experimental Unified Container & AI/LLM Compression Tool (100% Pure FEF9)
 Exec=$BIN_DIR/fefcon9000 gui
 Terminal=false
 Type=Application
@@ -53,5 +53,5 @@ EOF
 command -v update-mime-database >/dev/null 2>&1 && update-mime-database "$PREFIX/share/mime" || true
 command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$APP_DIR" || true
 
-echo "FEFCON9000 v3.0.0 installed to $BIN_DIR/fefcon9000"
+echo "FEFCON9000 v0.1.0-alpha installed to $BIN_DIR/fefcon9000"
 echo "Make sure $BIN_DIR is in your PATH. Run: fefcon9000 help"

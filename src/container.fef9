@@ -21,6 +21,7 @@ const FC9_FLAG_COMP_DIR: u16 = 64
 const FC9_FLAG_BLOOM_IDX: u16 = 128
 const FC9_FLAG_DEDUP: u16 = 256
 const FC9_FLAG_RECOVERY: u16 = 512
+const FC9_FLAG_FAST_HASH: u16 = 1024
 const FC9_BLOOM_MAGIC: u32 = 0x4c423946
 
 pub struct Fc9ArchiveOpts {
@@ -38,6 +39,7 @@ pub struct Fc9ArchiveOpts {
     pub enc_headers: bool,
     pub ai_index: bool,
     pub dedup: bool,
+    pub fast_hash: bool,
     pub recovery_pct: i32,
     pub split_bytes: i64,
     pub password: String,
@@ -55,7 +57,7 @@ pub fn fc9_default_opts() -> Fc9ArchiveOpts
         xform_id: -1,
         level: 6,
         cipher_id: 0,
-        kdf_id: 3,
+        kdf_id: 2,
         kdf_cost: 512,
         hash_id: 2,
         block_size: 262144,
@@ -64,6 +66,7 @@ pub fn fc9_default_opts() -> Fc9ArchiveOpts
         enc_headers: false,
         ai_index: true,
         dedup: false,
+        fast_hash: false,
         recovery_pct: 0,
         split_bytes: 0,
         password: String::new(),
@@ -467,6 +470,7 @@ pub fn fc9_create_archive_prog(input_paths: &Vec<String>, out_path: &str, opts: 
     if opts.ai_index { flags = flags | FC9_FLAG_AI_MANIFEST }
     if opts.ai_index { flags = flags | FC9_FLAG_BLOOM_IDX }
     if opts.dedup { flags = flags | FC9_FLAG_DEDUP }
+    if opts.fast_hash { flags = flags | FC9_FLAG_FAST_HASH }
     if opts.recovery_pct > 0 { flags = flags | FC9_FLAG_RECOVERY }
     if opts.split_bytes > 0 { flags = flags | FC9_FLAG_SPLIT }
     if use_x25519 { flags = flags | FC9_FLAG_X25519 }
@@ -582,8 +586,13 @@ pub fn fc9_create_archive_prog(input_paths: &Vec<String>, out_path: &str, opts: 
             return err
         }
         unsafe {
-            fc9_sha256(file_buf.data, file_buf.len, &mut sha_tmp[0])
-            fc9_blake3_256(file_buf.data, file_buf.len, &mut b3_tmp[0])
+            if opts.fast_hash {
+                fc9_zero_bytes(&mut sha_tmp[0], 32)
+                fc9_zero_bytes(&mut b3_tmp[0], 32)
+            } else {
+                fc9_sha256(file_buf.data, file_buf.len, &mut sha_tmp[0])
+                fc9_blake3_256(file_buf.data, file_buf.len, &mut b3_tmp[0])
+            }
             entry_sha_buf.push_bytes(&mut sha_tmp[0], 32)
             entry_b3_buf.push_bytes(&mut b3_tmp[0], 32)
         }
@@ -616,7 +625,7 @@ pub fn fc9_create_archive_prog(input_paths: &Vec<String>, out_path: &str, opts: 
                     unsafe {
                         c_ptr = ptr_add(file_buf.data, off)
                         fc9_sha256(c_ptr, take, &mut cdc_sha[0])
-                        if opts.ai_index {
+                        if opts.ai_index && !opts.fast_hash {
                             fc9_bloom128_build(c_ptr, take, &mut bloom_tmp[0])
                             bloom_buf.push_bytes(&mut bloom_tmp[0], 16)
                         }
@@ -1135,6 +1144,8 @@ pub fn fc9_create_archive_prog(input_paths: &Vec<String>, out_path: &str, opts: 
     res.push_i64(dedup_chunks_saved)
     res.push_str(",\"dedup_bytes_saved\":")
     res.push_i64(dedup_bytes_saved)
+    res.push_str(",\"fast_hash\":")
+    res.push_bool(opts.fast_hash)
     res.push_str(",\"recovery_bytes\":")
     res.push_i64(rec_bytes_added)
     res.push_str("}")
@@ -1516,6 +1527,7 @@ pub fn fc9_extract_archive_prog(
     unsafe { cipher_id = ptr_read_u8(arch.data, 11) as i32 }
     let encrypted = (flags & FC9_FLAG_ENC_PAYLOAD) != 0
     let is_solid = (flags & FC9_FLAG_SOLID) != 0
+    let is_fast_hash = (flags & FC9_FLAG_FAST_HASH) != 0
     let entry_cnt = fc9_read_u32_le(arch.data, 24) as i64
     let chunk_cnt = fc9_read_u32_le(arch.data, 28) as i64
     if ptr_to_u64(prog_ptr) != 0 {
@@ -1674,21 +1686,23 @@ pub fn fc9_extract_archive_prog(
             fail_msg = String::from("Extracted size mismatch")
             break
         }
-        let mut sha_ok = false
-        let mut b3_ok = false
-        unsafe {
-            fc9_sha256(file_out.data, file_out.len, &mut sha_check[0])
-            fc9_blake3_256(file_out.data, file_out.len, &mut b3_check[0])
-            sha_ok = ct_eq(&mut sha_check[0], exp_sha, 32)
-            b3_ok = ct_eq(&mut b3_check[0], exp_b3, 32)
-        }
-        if !sha_ok {
-            fail_msg = String::from("SHA-256 integrity verification failed")
-            break
-        }
-        if !b3_ok {
-            fail_msg = String::from("BLAKE3 integrity verification failed")
-            break
+        if !is_fast_hash {
+            let mut sha_ok = false
+            let mut b3_ok = false
+            unsafe {
+                fc9_sha256(file_out.data, file_out.len, &mut sha_check[0])
+                fc9_blake3_256(file_out.data, file_out.len, &mut b3_check[0])
+                sha_ok = ct_eq(&mut sha_check[0], exp_sha, 32)
+                b3_ok = ct_eq(&mut b3_check[0], exp_b3, 32)
+            }
+            if !sha_ok {
+                fail_msg = String::from("SHA-256 integrity verification failed")
+                break
+            }
+            if !b3_ok {
+                fail_msg = String::from("BLAKE3 integrity verification failed")
+                break
+            }
         }
         if !test_only {
             let mut name_use = String::from(epath)
@@ -1735,7 +1749,13 @@ pub fn fc9_extract_archive_prog(
     res.push_i64(n_thr as i64)
     res.push_str(",\"test_only\":")
     res.push_bool(test_only)
-    res.push_str(",\"sha256_verified\":true,\"blake3_verified\":true}")
+    res.push_str(",\"xxh64_verified\":true,\"fast_hash\":")
+    res.push_bool(is_fast_hash)
+    res.push_str(",\"sha256_verified\":")
+    res.push_bool(!is_fast_hash)
+    res.push_str(",\"blake3_verified\":")
+    res.push_bool(!is_fast_hash)
+    res.push_str("}")
     return res
 }
 

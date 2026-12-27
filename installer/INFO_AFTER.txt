@@ -1,4 +1,4 @@
-FEFCON9000 v3.0.0 has been installed!
+FEFCON9000 v0.1.0-alpha (Experimental) has been installed!
 
 QUICK LINKS
   Author Website: http://frankforrester.com
@@ -22,4 +22,4 @@ GETTING STARTED
   - Technical Report (Layman's Guide + Academic Paper):
       See docs\FEFCON9000_Technical_Report.pdf
 
-Thank you for trying FEFCON9000 v3.0.0 (100% Pure FEF9, MIT License).
+Thank you for trying FEFCON9000 v0.1.0-alpha (100% Pure FEF9, MIT License).

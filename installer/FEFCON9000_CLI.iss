@@ -1,10 +1,10 @@
-; FEFCON9000 v3.0.0 - Dedicated Standalone CLI & MCP Server Windows Installer
+; FEFCON9000 v0.1.0-alpha - Dedicated Standalone CLI & MCP Server Windows Installer
 ; Author: Frank Forrester (http://frankforrester.com)
 ; GitHub: https://github.com/ciphersson
 ; FEF9:   https://github.com/ciphersson/FEF9
 
 #define MyAppName "FEFCON9000 CLI"
-#define MyAppVersion "3.0.0"
+#define MyAppVersion "0.1.0-alpha"
 #define MyAppPublisher "Frank Forrester"
 #define MyAppURL "http://frankforrester.com"
 #define MyGitHubURL "https://github.com/ciphersson"
