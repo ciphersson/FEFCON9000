@@ -188,13 +188,13 @@ pub fn fc9_build_gui_html() -> String
 
     // TAB 6: About
     s.push_str("<section id=\"tab-about\" class=\"page\"><div class=\"grid2\">")
-    s.push_str("<div class=\"card\"><h2>About FEFCON9000 <span class=\"badge vio\">v0.1.0-alpha</span></h2>")
+    s.push_str("<div class=\"card\"><h2>About FEFCON9000 <span class=\"badge vio\">v0.2.0-alpha</span></h2>")
     s.push_str("<p style=\"font-size:13.5px;line-height:1.65;color:#cbd5f5\"><b>FEFCON9000</b> is an experimental next-generation universal, media, and AI/LLM-optimized compression suite, full cryptography workbench, native MCP server, 7-Zip-inspired CLI, and modern cross-platform GUI &mdash; written <b>100% in FEF9</b> with zero external C dependencies and zero conflicts with FEF9's standard library.</p>")
     s.push_str("<div class=\"link-card\"><div><strong style=\"color:#fff\">Author Website</strong><div style=\"font-size:12px;color:var(--mut)\">Frank Forrester &mdash; Projects &amp; Experiments</div></div><a href=\"http://frankforrester.com\" target=\"_blank\" rel=\"noopener\">http://frankforrester.com &nearr;</a></div>")
     s.push_str("<div class=\"link-card\"><div><strong style=\"color:#fff\">Author GitHub Profile</strong><div style=\"font-size:12px;color:var(--mut)\">ciphersson &mdash; Open-Source Repositories</div></div><a href=\"https://github.com/ciphersson\" target=\"_blank\" rel=\"noopener\">github.com/ciphersson &nearr;</a></div>")
     s.push_str("<div class=\"link-card\"><div><strong style=\"color:#fff\">FEF9 Programming Language</strong><div style=\"font-size:12px;color:var(--mut)\">Fast, safe, effect-checked, self-hosted LLVM 20 systems language</div></div><a href=\"https://github.com/ciphersson/FEF9\" target=\"_blank\" rel=\"noopener\">github.com/ciphersson/FEF9 &nearr;</a></div>")
     s.push_str("<p style=\"font-size:12px;color:var(--mut);margin-top:14px\">MIT License &middot; Built on FEF9 v1.0.0 &middot; Compiled natively with LLVM 20.</p></div>")
-    s.push_str("<div class=\"card\"><h2>Architecture Highlights (v0.1.0-alpha)</h2>")
+    s.push_str("<div class=\"card\"><h2>Architecture Highlights (v0.2.0-alpha)</h2>")
     s.push_str("<table><tbody>")
     s.push_str("<tr><td><b>Formats</b></td><td>.feff &middot; .fefAI &middot; .fefM &middot; .fefV &middot; .fefI &middot; .fefD &middot; .fefX &middot; .zip/.gz (read)</td></tr>")
     s.push_str("<tr><td><b>Engines</b></td><td>FEF-STREAM (AVX2/SIMD), FEF-FAST, FEF-HYPER (4MB), FEF-ULTRA (512KB BWT), FEF-RANS, FEF-AI (CM-NEURAL), FEF-MEDIA</td></tr>")
@@ -207,7 +207,7 @@ pub fn fc9_build_gui_html() -> String
     s.push_str("</tbody></table></div></div></section></main>")
 
     // Footer
-    s.push_str("<footer><div>FEFCON9000 v0.1.0-alpha (Experimental) &middot; 100% Pure FEF9 &middot; MIT License</div><div><a href=\"http://frankforrester.com\" target=\"_blank\">http://frankforrester.com</a> &nbsp;|&nbsp; <a href=\"https://github.com/ciphersson\" target=\"_blank\">GitHub (ciphersson)</a> &nbsp;|&nbsp; <a href=\"https://github.com/ciphersson/FEF9\" target=\"_blank\">FEF9</a></div></footer>")
+    s.push_str("<footer><div>FEFCON9000 v0.2.0-alpha (Experimental) &middot; 100% Pure FEF9 &middot; MIT License</div><div><a href=\"http://frankforrester.com\" target=\"_blank\">http://frankforrester.com</a> &nbsp;|&nbsp; <a href=\"https://github.com/ciphersson\" target=\"_blank\">GitHub (ciphersson)</a> &nbsp;|&nbsp; <a href=\"https://github.com/ciphersson/FEF9\" target=\"_blank\">FEF9</a></div></footer>")
 
     // File Browser Modal
     s.push_str("<div class=\"modal\" id=\"browseModal\"><div class=\"mbox\"><div class=\"mhead\"><b>Select Path</b><button class=\"btn btn-sec btn-sm\" onclick=\"closeBrowse()\">Close</button></div><div class=\"mbody\"><div class=\"row\" style=\"margin-bottom:10px\"><input type=\"text\" id=\"brDir\"><button class=\"btn btn-sec btn-sm\" onclick=\"loadDir(document.getElementById('brDir').value)\">Go</button><button class=\"btn btn-pri btn-sm\" onclick=\"pickCurrentDir()\">Use Folder</button></div><div id=\"brList\"></div></div></div></div>")

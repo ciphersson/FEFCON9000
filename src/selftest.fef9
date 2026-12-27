@@ -379,6 +379,43 @@ pub fn fc9_run_selftest(verbose: bool) -> String
     let ginv_ok = fc9_rs_gf256_mul(0x53, fc9_gf256_inv(0x53)) == 1 && fc9_rs_gf256_mul(0xab, fc9_gf256_inv(0xab)) == 1
     fc9_st_record("GF(256) Cauchy RS Algebra", ginv_ok, "a * inv(a) = 1 mod 0x11D", &mut passed, &mut failed, verbose, &mut arr)
 
+    // v0.2.0: Striped 4-Way FEF-RANS v2 (16 KB compressible + 16 KB pseudo-random raw bypass)
+    let mut rs_in = Fc9Buf::with_capacity(36000)
+    for k in 0..16384 {
+        rs_in.push_u8(((k & 3) * 17) as u8)
+    }
+    let mut lfsr: u32 = 0x13579bdf
+    for _k in 0..19616 {
+        lfsr = lfsr * 1664525 + 1013904223
+        rs_in.push_u8(((lfsr >> 24) & 255) as u8)
+    }
+    let mut rs_cmp = Fc9Buf::new()
+    let mut rs_out = Fc9Buf::new()
+    fc9_rans_encode(rs_in.data, rs_in.len, &mut rs_cmp)
+    let ok_rs = fc9_rans_decode(rs_cmp.data, rs_cmp.len, rs_in.len, &mut rs_out) && fc9_bufs_equal(&rs_in, &rs_out) && rs_cmp.len < rs_in.len
+    fc9_st_record("fef-rans v2 (striped + raw bypass)", ok_rs, "bit-exact mixed 36KB", &mut passed, &mut failed, verbose, &mut arr)
+
+    // v0.2.0: Q4_K synthetic block (144 bytes * 32 blocks)
+    let mut q4k_buf = Fc9Buf::new()
+    for b in 0..32 {
+        q4k_buf.push_u16_le(0x3400 + ((b & 3) as u16))
+        q4k_buf.push_u16_le(0x2c00 + ((b & 1) as u16))
+        for k in 0..140 { q4k_buf.push_u8(((b * 9 + k * 7) & 255) as u8) }
+    }
+    fc9_xform_quant_fwd_mode(q4k_buf.data, q4k_buf.len, 4, &mut xf_buf)
+    let ok_q4k = fc9_xform_quant_inv(xf_buf.data, xf_buf.len, &mut inv_buf) && fc9_bufs_equal(&q4k_buf, &inv_buf)
+    fc9_st_record("Transform ai-quant (Q4_K)", ok_q4k, "bit-exact", &mut passed, &mut failed, verbose, &mut arr)
+
+    // v0.2.0: Q6_K synthetic block (210 bytes * 32 blocks)
+    let mut q6k_buf = Fc9Buf::new()
+    for b in 0..32 {
+        for k in 0..208 { q6k_buf.push_u8(((b * 13 + k * 5) & 255) as u8) }
+        q6k_buf.push_u16_le(0x3200 + ((b & 7) as u16))
+    }
+    fc9_xform_quant_fwd_mode(q6k_buf.data, q6k_buf.len, 5, &mut xf_buf)
+    let ok_q6k = fc9_xform_quant_inv(xf_buf.data, xf_buf.len, &mut inv_buf) && fc9_bufs_equal(&q6k_buf, &inv_buf)
+    fc9_st_record("Transform ai-quant (Q6_K)", ok_q6k, "bit-exact", &mut passed, &mut failed, verbose, &mut arr)
+
     let elapsed = t0.elapsed_ms()
     if verbose {
         print_str("Result: ")

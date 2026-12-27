@@ -91,7 +91,7 @@ pub fn fc9_run_mcp_server() -> i32
         if fc9_str_eq(method.as_str(), "initialize") {
             let mut r = String::from("{\"jsonrpc\":\"2.0\",\"id\":")
             r.push_str(id_raw.as_str())
-            r.push_str(",\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"fefcon9000\",\"version\":\"0.1.0-alpha\"}}}")
+            r.push_str(",\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"fefcon9000\",\"version\":\"0.2.0-alpha\"}}}")
             fc9_mcp_write_line(r.as_str())
             continue
         }

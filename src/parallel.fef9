@@ -42,10 +42,12 @@ fn fc9_pool_worker(raw_ctx: i64) -> i64
             let chunk_idx = ptr_read_u64(jp, 6)
 
             if !is_decode {
+                let job_hint = ptr_read_u64(jp, 8) as i32
+                let job_aux = ptr_read_u64(jp, 9) as i64
                 let mut comp_buf = Fc9Buf::with_capacity(in_len + 64)
-                let used = fc9_compress_block_dict(
+                let used = fc9_compress_block_dict_ex(
                     in_ptr, in_len, codec_id, xform_id, level, ext_s, ctype,
-                    dict_ptr, dict_len, &mut comp_buf
+                    dict_ptr, dict_len, job_hint, job_aux, &mut comp_buf
                 )
                 let xxh = fc9_xxh64(comp_buf.data, comp_buf.len, 0)
                 let comp_sz = comp_buf.len

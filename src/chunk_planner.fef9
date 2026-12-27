@@ -1,0 +1,508 @@
+// FEFCON9000 v0.2.0-alpha - Format-Aligned Multi-Chunk Planner (Pure FEF9)
+// Slices multi-MB files cleanly on natural record/tensor/frame boundaries so
+// every chunk triggers its optimal bijective transform without losing alignment:
+//   - WAV (16/24-bit mono/stereo): chunks 1..N aligned to sample-frame stride (hint 201..204)
+//   - 24-bit BMP: header raw (100), pixel strips aligned to row_stride (hint 210, aux=(w<<16)|pad)
+//   - .safetensors: JSON header raw (100), sorted tensor slices aligned to F32/F16/BF16
+//   - .gguf (v2/v3): header raw (100), sorted tensor slices aligned to F32/F16/BF16/Q8_0/Q4_0/Q4_K/Q6_K
+//   - Raw .q8/.q8_0 & .q4/.q4_0: aligned to 34 B (hint 302) / 18 B (hint 303) block stride
+// Always guarantees contiguous exact coverage [0 .. fsize]; falls back cleanly on any parse error.
+
+fn fc9_cp_emit_aligned(
+    start: i64,
+    end: i64,
+    blk_sz: i64,
+    align_b: i64,
+    hint: i64,
+    aux: i64,
+    out_offs: &mut Vec<i64>,
+    out_lens: &mut Vec<i64>,
+    out_hints: &mut Vec<i64>,
+    out_auxs: &mut Vec<i64>
+)
+    effects [alloc]
+{
+    if end <= start { return }
+    let mut step = blk_sz
+    if step < 64 { step = 65536 }
+    if align_b > 1 {
+        let m = (step / align_b) * align_b
+        if m > 0 { step = m } else { step = align_b }
+    }
+    let mut pos = start
+    while pos < end {
+        let mut take = end - pos
+        if take > step { take = step }
+        out_offs.push(pos)
+        out_lens.push(take)
+        out_hints.push(hint)
+        out_auxs.push(aux)
+        pos += take
+    }
+}
+
+fn fc9_cp_sort_recs(recs: ptr, count: i64)
+    effects [no_alloc]
+{
+    // Each record is 3 x u64 (24 bytes): [off, end_or_0, hint]
+    if count <= 1 { return }
+    unsafe {
+        for i in 1..count {
+            let ko = ptr_read_u64(recs, i * 3)
+            let ke = ptr_read_u64(recs, i * 3 + 1)
+            let kh = ptr_read_u64(recs, i * 3 + 2)
+            let mut j = i - 1
+            while j >= 0 {
+                let jo = ptr_read_u64(recs, j * 3)
+                if jo <= ko { break }
+                ptr_write_u64(recs, (j + 1) * 3, jo)
+                ptr_write_u64(recs, (j + 1) * 3 + 1, ptr_read_u64(recs, j * 3 + 1))
+                ptr_write_u64(recs, (j + 1) * 3 + 2, ptr_read_u64(recs, j * 3 + 2))
+                j -= 1
+            }
+            ptr_write_u64(recs, (j + 1) * 3, ko)
+            ptr_write_u64(recs, (j + 1) * 3 + 1, ke)
+            ptr_write_u64(recs, (j + 1) * 3 + 2, kh)
+        }
+    }
+}
+
+fn fc9_gguf_skip_val(data: ptr, len: i64, pos: &mut i64, vtype: u32, depth: i32) -> bool
+    effects [no_alloc]
+{
+    if depth >= 8 { return false }
+    let p = *pos
+    if vtype == 0 || vtype == 1 || vtype == 7 {
+        if p + 1 > len { return false }
+        *pos = p + 1
+        return true
+    }
+    if vtype == 2 || vtype == 3 {
+        if p + 2 > len { return false }
+        *pos = p + 2
+        return true
+    }
+    if vtype == 4 || vtype == 5 || vtype == 6 {
+        if p + 4 > len { return false }
+        *pos = p + 4
+        return true
+    }
+    if vtype == 10 || vtype == 11 || vtype == 12 {
+        if p + 8 > len { return false }
+        *pos = p + 8
+        return true
+    }
+    if vtype == 8 {
+        if p + 8 > len { return false }
+        let slen = fc9_read_u64_le(data, p) as i64
+        if slen < 0 || p + 8 + slen > len { return false }
+        *pos = p + 8 + slen
+        return true
+    }
+    if vtype == 9 {
+        if p + 12 > len { return false }
+        let etype = fc9_read_u32_le(data, p)
+        let cnt = fc9_read_u64_le(data, p + 4) as i64
+        if cnt < 0 || cnt > 16777216 { return false }
+        let mut cur = p + 12
+        // Fast-path scalar arrays to avoid millions of loop iterations on vocab arrays
+        if etype == 0 || etype == 1 || etype == 7 {
+            if cur + cnt > len { return false }
+            *pos = cur + cnt
+            return true
+        }
+        if etype == 2 || etype == 3 {
+            if cur + cnt * 2 > len { return false }
+            *pos = cur + cnt * 2
+            return true
+        }
+        if etype == 4 || etype == 5 || etype == 6 {
+            if cur + cnt * 4 > len { return false }
+            *pos = cur + cnt * 4
+            return true
+        }
+        if etype == 10 || etype == 11 || etype == 12 {
+            if cur + cnt * 8 > len { return false }
+            *pos = cur + cnt * 8
+            return true
+        }
+        for _i in 0..cnt {
+            if !fc9_gguf_skip_val(data, len, &mut cur, etype, depth + 1) {
+                return false
+            }
+        }
+        *pos = cur
+        return true
+    }
+    return false
+}
+
+fn fc9_gguf_type_hint(gtype: u32, out_align: &mut i64, out_hint: &mut i64)
+    effects [no_alloc]
+{
+    if gtype == 0 {
+        *out_align = 4
+        *out_hint = 2
+        return
+    }
+    if gtype == 1 || gtype == 30 {
+        *out_align = 2
+        *out_hint = 301
+        return
+    }
+    if gtype == 8 {
+        *out_align = 34
+        *out_hint = 302
+        return
+    }
+    if gtype == 2 {
+        *out_align = 18
+        *out_hint = 303
+        return
+    }
+    if gtype == 12 {
+        *out_align = 144
+        *out_hint = 304
+        return
+    }
+    if gtype == 14 {
+        *out_align = 210
+        *out_hint = 305
+        return
+    }
+    *out_align = 1
+    *out_hint = 100
+}
+
+fn fc9_cp_plan_gguf(
+    data: ptr,
+    fsize: i64,
+    blk_sz: i64,
+    out_offs: &mut Vec<i64>,
+    out_lens: &mut Vec<i64>,
+    out_hints: &mut Vec<i64>,
+    out_auxs: &mut Vec<i64>
+) -> bool
+    effects [alloc]
+{
+    if fsize < 24 { return false }
+    let ver = fc9_read_u32_le(data, 4)
+    if ver != 2 && ver != 3 { return false }
+    let t_cnt = fc9_read_u64_le(data, 8) as i64
+    let kv_cnt = fc9_read_u64_le(data, 16) as i64
+    if t_cnt <= 0 || t_cnt > 16384 || kv_cnt < 0 || kv_cnt > 65536 {
+        return false
+    }
+    let mut pos: i64 = 24
+    let mut align: i64 = 32
+    for _k in 0..kv_cnt {
+        if pos + 8 > fsize { return false }
+        let klen = fc9_read_u64_le(data, pos) as i64
+        pos += 8
+        if klen < 0 || pos + klen + 4 > fsize { return false }
+        let mut is_align = false
+        if klen == 17 {
+            let mut ks: &str = ""
+            unsafe { ks = str_slice_from_raw(ptr_add(data, pos), 17) }
+            if fc9_str_eq(ks, "general.alignment") { is_align = true }
+        }
+        pos += klen
+        let vtype = fc9_read_u32_le(data, pos)
+        pos += 4
+        if is_align && vtype == 4 && pos + 4 <= fsize {
+            let av = fc9_read_u32_le(data, pos) as i64
+            if av > 0 && av <= 4096 { align = av }
+            pos += 4
+        } else {
+            if !fc9_gguf_skip_val(data, fsize, &mut pos, vtype, 0) {
+                return false
+            }
+        }
+    }
+
+    let recs = alloc_bytes(t_cnt * 24)
+    let mut ok = true
+    unsafe {
+        for ti in 0..t_cnt {
+            if pos + 8 > fsize {
+                ok = false
+                break
+            }
+            let nlen = fc9_read_u64_le(data, pos) as i64
+            pos += 8
+            if nlen < 0 || pos + nlen + 4 > fsize {
+                ok = false
+                break
+            }
+            pos += nlen
+            let ndims = fc9_read_u32_le(data, pos) as i64
+            pos += 4
+            if ndims < 0 || ndims > 16 || pos + ndims * 8 + 12 > fsize {
+                ok = false
+                break
+            }
+            pos += ndims * 8
+            let gtype = fc9_read_u32_le(data, pos)
+            let toff = fc9_read_u64_le(data, pos + 4) as i64
+            pos += 12
+            if toff < 0 {
+                ok = false
+                break
+            }
+            ptr_write_u64(recs, ti * 3, toff as u64)
+            ptr_write_u64(recs, ti * 3 + 1, gtype as u64)
+            ptr_write_u64(recs, ti * 3 + 2, 0)
+        }
+    }
+    if !ok {
+        unsafe { free_bytes(recs) }
+        return false
+    }
+    let data_start = ((pos + align - 1) / align) * align
+    if data_start >= fsize || data_start <= 0 {
+        unsafe { free_bytes(recs) }
+        return false
+    }
+    fc9_cp_sort_recs(recs, t_cnt)
+
+    // Header raw slice
+    fc9_cp_emit_aligned(0, data_start, blk_sz, 1, 100, 0, out_offs, out_lens, out_hints, out_auxs)
+    let mut cursor = data_start
+    unsafe {
+        for ti in 0..t_cnt {
+            let t_rel = ptr_read_u64(recs, ti * 3) as i64
+            let gtype = ptr_read_u64(recs, ti * 3 + 1) as u32
+            let mut t_start = data_start + t_rel
+            let mut t_end = fsize
+            if ti + 1 < t_cnt {
+                let n_rel = ptr_read_u64(recs, (ti + 1) * 3) as i64
+                let cand_end = data_start + n_rel
+                if cand_end >= t_start && cand_end <= fsize { t_end = cand_end }
+            }
+            if t_start < cursor { t_start = cursor }
+            if t_start > fsize { t_start = fsize }
+            if t_end > fsize { t_end = fsize }
+            if t_start > cursor {
+                fc9_cp_emit_aligned(cursor, t_start, blk_sz, 1, 100, 0, out_offs, out_lens, out_hints, out_auxs)
+            }
+            if t_end > t_start {
+                let mut ab: i64 = 1
+                let mut ht: i64 = 100
+                fc9_gguf_type_hint(gtype, &mut ab, &mut ht)
+                fc9_cp_emit_aligned(t_start, t_end, blk_sz, ab, ht, 0, out_offs, out_lens, out_hints, out_auxs)
+                cursor = t_end
+            }
+        }
+        free_bytes(recs)
+    }
+    if cursor < fsize {
+        fc9_cp_emit_aligned(cursor, fsize, blk_sz, 1, 100, 0, out_offs, out_lens, out_hints, out_auxs)
+    }
+    return true
+}
+
+fn fc9_cp_plan_safetensors(
+    data: ptr,
+    fsize: i64,
+    blk_sz: i64,
+    out_offs: &mut Vec<i64>,
+    out_lens: &mut Vec<i64>,
+    out_hints: &mut Vec<i64>,
+    out_auxs: &mut Vec<i64>
+) -> bool
+    effects [alloc]
+{
+    let hlen = fc9_read_u64_le(data, 0) as i64
+    let hdr_end = 8 + hlen
+    if hlen < 2 || hlen >= 1048576 || hdr_end >= fsize { return false }
+    let mut hdr_s: &str = ""
+    unsafe { hdr_s = str_slice_from_raw(ptr_add(data, 8), hlen) }
+    let data_total = fsize - hdr_end
+
+    let mut rec_buf = Fc9Buf::with_capacity(4096)
+    let mut r_cnt: i64 = 0
+    let mut search: i64 = 0
+    while search < hdr_s.len {
+        let mut sub: &str = ""
+        unsafe { sub = str_slice_from_raw(ptr_add(hdr_s.ptr, search), hdr_s.len - search) }
+        let d_idx = fc9_str_find(sub, "\"dtype\"")
+        if d_idx < 0 { break }
+        let o_pos = search + d_idx
+        let mut tail: &str = ""
+        unsafe { tail = str_slice_from_raw(ptr_add(hdr_s.ptr, o_pos), hdr_s.len - o_pos) }
+        let dt_str = fc9_json_extract_str(tail, "dtype")
+        let mut ht: i64 = 100
+        if fc9_str_eq(dt_str.as_str(), "F32") { ht = 2 }
+        else if fc9_str_eq(dt_str.as_str(), "F16") || fc9_str_eq(dt_str.as_str(), "BF16") { ht = 301 }
+        let doff = fc9_str_find(tail, "\"data_offsets\"")
+        if doff >= 0 {
+            let mut p = o_pos + doff + 14
+            unsafe {
+                while p < hdr_s.len && ptr_read_u8(hdr_s.ptr, p) != 91 { p += 1 }
+                if p < hdr_s.len { p += 1 }
+                let s1 = str_slice_from_raw(ptr_add(hdr_s.ptr, p), hdr_s.len - p)
+                let off0 = fc9_parse_i64(s1, 0)
+                while p < hdr_s.len && ptr_read_u8(hdr_s.ptr, p) != 44 { p += 1 }
+                if p < hdr_s.len { p += 1 }
+                let s2 = str_slice_from_raw(ptr_add(hdr_s.ptr, p), hdr_s.len - p)
+                let off1 = fc9_parse_i64(s2, 0)
+                if off0 >= 0 && off1 > off0 && off1 <= data_total {
+                    rec_buf.push_u64_le(off0 as u64)
+                    rec_buf.push_u64_le(off1 as u64)
+                    rec_buf.push_u64_le(ht as u64)
+                    r_cnt += 1
+                }
+            }
+        }
+        search = o_pos + 8
+    }
+    if r_cnt == 0 { return false }
+    fc9_cp_sort_recs(rec_buf.data, r_cnt)
+
+    fc9_cp_emit_aligned(0, hdr_end, blk_sz, 1, 100, 0, out_offs, out_lens, out_hints, out_auxs)
+    let mut cursor = hdr_end
+    unsafe {
+        for i in 0..r_cnt {
+            let off0 = ptr_read_u64(rec_buf.data, i * 3) as i64
+            let off1 = ptr_read_u64(rec_buf.data, i * 3 + 1) as i64
+            let ht = ptr_read_u64(rec_buf.data, i * 3 + 2) as i64
+            let mut t_start = hdr_end + off0
+            let t_end = hdr_end + off1
+            if t_start < cursor { t_start = cursor }
+            if t_start > cursor {
+                fc9_cp_emit_aligned(cursor, t_start, blk_sz, 1, 100, 0, out_offs, out_lens, out_hints, out_auxs)
+            }
+            if t_end > t_start {
+                let mut ab: i64 = 1
+                if ht == 2 { ab = 4 }
+                else if ht == 301 { ab = 2 }
+                fc9_cp_emit_aligned(t_start, t_end, blk_sz, ab, ht, 0, out_offs, out_lens, out_hints, out_auxs)
+                cursor = t_end
+            }
+        }
+    }
+    if cursor < fsize {
+        fc9_cp_emit_aligned(cursor, fsize, blk_sz, 1, 100, 0, out_offs, out_lens, out_hints, out_auxs)
+    }
+    return true
+}
+
+fn fc9_cp_verify_plan(fsize: i64, out_offs: &Vec<i64>, out_lens: &Vec<i64>) -> bool
+    effects [no_alloc]
+{
+    let n = out_offs.len()
+    if n <= 0 || n != out_lens.len() { return false }
+    let mut expected: i64 = 0
+    for i in 0..n {
+        let o = out_offs.get(i).unwrap_or(-1)
+        let l = out_lens.get(i).unwrap_or(-1)
+        if o != expected || l <= 0 { return false }
+        expected += l
+    }
+    return expected == fsize
+}
+
+pub fn fc9_plan_file_chunks(
+    data: ptr,
+    fsize: i64,
+    blk_sz: i64,
+    ext: &str,
+    out_offs: &mut Vec<i64>,
+    out_lens: &mut Vec<i64>,
+    out_hints: &mut Vec<i64>,
+    out_auxs: &mut Vec<i64>
+)
+    effects [alloc]
+{
+    if fsize <= 0 { return }
+
+    // 1. Multi-chunk WAV (16/24-bit mono/stereo): keep header on chunk 0, hint chunks 1..N
+    let mut whdr: i64 = 0
+    let mut wch: i32 = 0
+    let mut wbits: i32 = 0
+    if fsize > blk_sz && fc9_detect_wav_v2(data, fsize, &mut whdr, &mut wch, &mut wbits) {
+        let fb = (wch as i64) * ((wbits / 8) as i64)
+        if fb > 0 && whdr > 0 && whdr < blk_sz {
+            let first_pcm = ((blk_sz - whdr) / fb) * fb
+            if first_pcm > 0 {
+                let mut c0_end = whdr + first_pcm
+                if c0_end > fsize { c0_end = fsize }
+                let mut whint: i64 = 202
+                if wch == 1 && wbits == 16 { whint = 201 }
+                else if wch == 2 && wbits == 16 { whint = 202 }
+                else if wch == 1 && wbits == 24 { whint = 203 }
+                else if wch == 2 && wbits == 24 { whint = 204 }
+                out_offs.push(0)
+                out_lens.push(c0_end)
+                out_hints.push(0)
+                out_auxs.push(0)
+                fc9_cp_emit_aligned(c0_end, fsize, blk_sz, fb, whint, 0, out_offs, out_lens, out_hints, out_auxs)
+                if fc9_cp_verify_plan(fsize, out_offs, out_lens) { return }
+                out_offs.clear()
+                out_lens.clear()
+                out_hints.clear()
+                out_auxs.clear()
+            }
+        }
+    }
+
+    // 2. Multi-strip 24-bit BMP image
+    let mut ihdr: i64 = 0
+    let mut iw: i64 = 0
+    let mut ih: i64 = 0
+    let mut iframes: i64 = 0
+    let mut ipad: i64 = 0
+    if fsize > blk_sz && fc9_detect_image_or_video_v2(data, fsize, &mut ihdr, &mut iw, &mut ih, &mut iframes, &mut ipad) {
+        if iframes == 1 && ihdr > 0 && iw > 0 && iw < 65536 && ipad >= 0 && ipad < 65536 {
+            let rstride = iw * 3 + ipad
+            let px_end = ihdr + rstride * ih
+            if rstride > 0 && rstride <= blk_sz && px_end <= fsize {
+                let aux_v = (iw << 16) | ipad
+                fc9_cp_emit_aligned(0, ihdr, blk_sz, 1, 100, 0, out_offs, out_lens, out_hints, out_auxs)
+                fc9_cp_emit_aligned(ihdr, px_end, blk_sz, rstride, 210, aux_v, out_offs, out_lens, out_hints, out_auxs)
+                if px_end < fsize {
+                    fc9_cp_emit_aligned(px_end, fsize, blk_sz, 1, 100, 0, out_offs, out_lens, out_hints, out_auxs)
+                }
+                if fc9_cp_verify_plan(fsize, out_offs, out_lens) { return }
+                out_offs.clear()
+                out_lens.clear()
+                out_hints.clear()
+                out_auxs.clear()
+            }
+        }
+    }
+
+    // 3. Real .safetensors & .gguf tensor-aligned chunking
+    let fmt = fc9_detect_ai_tensor_format(data, fsize)
+    if fmt == 1 {
+        if fc9_cp_plan_safetensors(data, fsize, blk_sz, out_offs, out_lens, out_hints, out_auxs) {
+            if fc9_cp_verify_plan(fsize, out_offs, out_lens) { return }
+        }
+        out_offs.clear()
+        out_lens.clear()
+        out_hints.clear()
+        out_auxs.clear()
+    }
+    if fmt == 3 {
+        if fc9_cp_plan_gguf(data, fsize, blk_sz, out_offs, out_lens, out_hints, out_auxs) {
+            if fc9_cp_verify_plan(fsize, out_offs, out_lens) { return }
+        }
+        out_offs.clear()
+        out_lens.clear()
+        out_hints.clear()
+        out_auxs.clear()
+    }
+
+    // 4. Raw GGUF Q8_0 (34B) & Q4_0 (18B) block-aligned chunking
+    if fc9_str_eq(ext, ".q8") || fc9_str_eq(ext, ".q8_0") {
+        fc9_cp_emit_aligned(0, fsize, blk_sz, 34, 302, 0, out_offs, out_lens, out_hints, out_auxs)
+        return
+    }
+    if fc9_str_eq(ext, ".q4") || fc9_str_eq(ext, ".q4_0") {
+        fc9_cp_emit_aligned(0, fsize, blk_sz, 18, 303, 0, out_offs, out_lens, out_hints, out_auxs)
+        return
+    }
+
+    // 5. Fallback: uniform blk_sz chunks
+    fc9_cp_emit_aligned(0, fsize, blk_sz, 1, 0, 0, out_offs, out_lens, out_hints, out_auxs)
+}

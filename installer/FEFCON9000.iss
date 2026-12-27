@@ -1,10 +1,10 @@
-; FEFCON9000 v0.1.0-alpha - Inno Setup 6 Full Suite Windows Installer (GUI + CLI / CLI Only / Custom)
+; FEFCON9000 v0.2.0-alpha - Inno Setup 6 Full Suite Windows Installer (GUI + CLI / CLI Only / Custom)
 ; Author: Frank Forrester (http://frankforrester.com)
 ; GitHub: https://github.com/ciphersson
 ; FEF9:   https://github.com/ciphersson/FEF9
 
 #define MyAppName "FEFCON9000"
-#define MyAppVersion "0.1.0-alpha"
+#define MyAppVersion "0.2.0-alpha"
 #define MyAppPublisher "Frank Forrester"
 #define MyAppURL "http://frankforrester.com"
 #define MyGitHubURL "https://github.com/ciphersson"

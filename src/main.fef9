@@ -1,6 +1,6 @@
 module app::fefcon9000
 
-// FEFCON9000 v0.1.0-alpha - Windows Platform Entrypoint (thin shim -> shared cli_app.fef9)
+// FEFCON9000 v0.2.0-alpha - Windows Platform Entrypoint (thin shim -> shared cli_app.fef9)
 
 use std::crypto
 use std::env
@@ -27,6 +27,7 @@ include "ai_dict.fef9"
 include "compat_zip_gz.fef9"
 include "fec_recovery.fef9"
 include "parallel.fef9"
+include "chunk_planner.fef9"
 include "container.fef9"
 include "selftest.fef9"
 include "gui_assets.fef9"

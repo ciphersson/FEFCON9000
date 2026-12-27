@@ -1,10 +1,15 @@
-// FEFCON9000 v2.0 - 4-Way Interleaved 32-Bit rANS Entropy Coder (Pure FEF9)
+// FEFCON9000 v0.2.0-alpha - Striped Adaptive 4-Way Interleaved 32-Bit rANS (Pure FEF9)
 // M = 4096 (12-bit quantized probabilities), byte renormalization (RANS_L = 1 << 23)
 // Exact overflow-free u32 arithmetic: x_max = 524288 * freq[s] (<= 2^31)
 // Four independent state lanes (s0..s3) unlock LLVM-O3 instruction-level parallelism.
+// v2 striped mode (len > 16384): [0xFFFF u16][sub_len u32] + per-stripe [mode u8]
+//   mode 0 = raw verbatim memcpy (zero expansion on incompressible planes)
+//   mode 1 = [comp_len u32] + v1 4-way rANS block
+// 100% backwards-compatible with v1 single-block streams (first u16 is nz in 1..256).
 
 const FC9_RANS_L: u32 = 8388608
 const FC9_RANS_M: i64 = 4096
+const FC9_RANS_STRIPE: i64 = 16384
 
 fn fc9_rans_normalize(raw_counts: *mut u64, total: i64, out_freq: *mut u32)
     effects [no_alloc]
@@ -53,7 +58,7 @@ fn fc9_rans_normalize(raw_counts: *mut u64, total: i64, out_freq: *mut u32)
     }
 }
 
-pub fn fc9_rans_encode(inp: ptr, len: i64, out: &mut Fc9Buf)
+fn fc9_rans_encode_single(inp: ptr, len: i64, out: &mut Fc9Buf)
     effects [alloc]
 {
     out.clear()
@@ -122,11 +127,9 @@ pub fn fc9_rans_encode(inp: ptr, len: i64, out: &mut Fc9Buf)
     }
 }
 
-pub fn fc9_rans_decode(comp: ptr, comp_len: i64, orig_len: i64, out: &mut Fc9Buf) -> bool
+fn fc9_rans_decode_single(comp: ptr, comp_len: i64, orig_len: i64, dst: ptr) -> bool
     effects [alloc]
 {
-    out.clear()
-    out.resize_zero(orig_len)
     if orig_len <= 0 { return true }
     if comp_len < 18 { return false }
 
@@ -179,7 +182,7 @@ pub fn fc9_rans_decode(comp: ptr, comp_len: i64, orig_len: i64, out: &mut Fc9Buf
             let mut x = st[k]
             let slot = x & 4095
             let s = ptr_read_u8(cum2sym, slot as i64) as i64
-            ptr_write_u8(out.data, i, s as u8)
+            ptr_write_u8(dst, i, s as u8)
             x = freq[s] * (x >> 12) + slot - cum[s]
             while x < FC9_RANS_L && pos < comp_len {
                 x = (x << 8) | (ptr_read_u8(comp, pos) as u32)
@@ -188,6 +191,86 @@ pub fn fc9_rans_decode(comp: ptr, comp_len: i64, orig_len: i64, out: &mut Fc9Buf
             st[k] = x
         }
         free_bytes(cum2sym)
+    }
+    return true
+}
+
+pub fn fc9_rans_encode(inp: ptr, len: i64, out: &mut Fc9Buf)
+    effects [alloc]
+{
+    out.clear()
+    if len <= 0 { return }
+    if len <= FC9_RANS_STRIPE {
+        fc9_rans_encode_single(inp, len, out)
+        return
+    }
+    out.reserve(len + 256)
+    out.push_u16_le(65535)
+    out.push_u32_le(FC9_RANS_STRIPE as u32)
+    let mut tmp_sub = Fc9Buf::with_capacity(FC9_RANS_STRIPE + 1024)
+    let mut off: i64 = 0
+    unsafe {
+        while off < len {
+            let mut take = len - off
+            if take > FC9_RANS_STRIPE { take = FC9_RANS_STRIPE }
+            let sub_ptr = ptr_add(inp, off)
+            fc9_rans_encode_single(sub_ptr, take, &mut tmp_sub)
+            if tmp_sub.len + 4 < take {
+                out.push_u8(1)
+                out.push_u32_le(tmp_sub.len as u32)
+                out.push_bytes(tmp_sub.data, tmp_sub.len)
+            } else {
+                out.push_u8(0)
+                out.push_bytes(sub_ptr, take)
+            }
+            off += take
+        }
+    }
+}
+
+pub fn fc9_rans_decode(comp: ptr, comp_len: i64, orig_len: i64, out: &mut Fc9Buf) -> bool
+    effects [alloc]
+{
+    out.clear()
+    out.resize_zero(orig_len)
+    if orig_len <= 0 { return true }
+    if comp_len < 2 { return false }
+
+    let tag = fc9_read_u16_le(comp, 0) as i64
+    if tag != 65535 {
+        return fc9_rans_decode_single(comp, comp_len, orig_len, out.data)
+    }
+    if comp_len < 6 { return false }
+    let sub_len = fc9_read_u32_le(comp, 2) as i64
+    if sub_len < 64 || sub_len > 1048576 { return false }
+
+    let mut pos: i64 = 6
+    let mut off: i64 = 0
+    unsafe {
+        while off < orig_len {
+            if pos >= comp_len { return false }
+            let mode = ptr_read_u8(comp, pos)
+            pos += 1
+            let mut take = orig_len - off
+            if take > sub_len { take = sub_len }
+            if mode == 0 {
+                if pos + take > comp_len { return false }
+                fc9_copy_bytes(ptr_add(out.data, off), ptr_add(comp, pos), take)
+                pos += take
+            } else if mode == 1 {
+                if pos + 4 > comp_len { return false }
+                let c_len = fc9_read_u32_le(comp, pos) as i64
+                pos += 4
+                if c_len <= 0 || pos + c_len > comp_len { return false }
+                if !fc9_rans_decode_single(ptr_add(comp, pos), c_len, take, ptr_add(out.data, off)) {
+                    return false
+                }
+                pos += c_len
+            } else {
+                return false
+            }
+            off += take
+        }
     }
     return true
 }

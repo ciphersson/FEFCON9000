@@ -252,7 +252,7 @@ fn fc9_detect_wav_v2(data: ptr, len: i64, out_hdr: &mut i64, out_ch: &mut i32, o
 //   [12..16] frames (u32)
 //   [16..32] ch0 Q12 LPC coeffs (8 x i16 LE)
 //   [32..48] ch1 Q12 LPC coeffs (8 x i16 LE)
-pub fn fc9_xform_audio_v2_fwd(inp: ptr, len: i64, out: &mut Fc9Buf)
+pub fn fc9_xform_audio_v2_fwd_ex(inp: ptr, len: i64, hint_ch: i32, hint_bits: i32, out: &mut Fc9Buf)
     effects [alloc]
 {
     out.clear()
@@ -262,8 +262,13 @@ pub fn fc9_xform_audio_v2_fwd(inp: ptr, len: i64, out: &mut Fc9Buf)
     let is_wav = fc9_detect_wav_v2(inp, len, &mut hdr_len, &mut ch, &mut bits)
     if !is_wav {
         hdr_len = 0
-        bits = 16
-        if (len % 4) == 0 { ch = 2 } else { ch = 1 }
+        if hint_ch > 0 && hint_bits > 0 {
+            ch = hint_ch
+            bits = hint_bits
+        } else {
+            bits = 16
+            if (len % 4) == 0 { ch = 2 } else { ch = 1 }
+        }
     }
     let bps = (bits / 8) as i64
     let frame_bytes = (ch as i64) * bps
@@ -356,6 +361,12 @@ pub fn fc9_xform_audio_v2_fwd(inp: ptr, len: i64, out: &mut Fc9Buf)
         free_bytes(ch0 as ptr)
         free_bytes(ch1 as ptr)
     }
+}
+
+pub fn fc9_xform_audio_v2_fwd(inp: ptr, len: i64, out: &mut Fc9Buf)
+    effects [alloc]
+{
+    fc9_xform_audio_v2_fwd_ex(inp, len, 0, 0, out)
 }
 
 pub fn fc9_xform_audio_v2_inv(inp: ptr, len: i64, out: &mut Fc9Buf) -> bool
@@ -501,6 +512,80 @@ fn fc9_detect_image_or_video_v2(data: ptr, len: i64, out_hdr: &mut i64, out_w: &
         }
     }
     return false
+}
+
+pub fn fc9_xform_video_v2_fwd_strip(inp: ptr, len: i64, strip_w: i64, strip_pad: i64, out: &mut Fc9Buf)
+    effects [alloc]
+{
+    if strip_w <= 0 || strip_pad < 0 {
+        fc9_xform_video_v2_fwd(inp, len, out)
+        return
+    }
+    let row_stride = strip_w * 3 + strip_pad
+    if row_stride <= 0 || len < row_stride {
+        fc9_xform_video_fwd(inp, len, out)
+        return
+    }
+    let h = len / row_stride
+    let w = strip_w
+    let row_pad = strip_pad
+    let plane_sz = w * h
+    let total_px_data = row_stride * h
+    let rem = len - total_px_data
+
+    let mut planar = Fc9Buf::with_capacity(plane_sz * 3)
+    planar.resize_zero(plane_sz * 3)
+    let mut pad_buf = Fc9Buf::with_capacity(h * row_pad + 16)
+    unsafe {
+        for y in 0..h {
+            let r_in = y * row_stride
+            for x in 0..w {
+                let c0 = ptr_read_u8(inp, r_in + x * 3) as i32
+                let c1 = ptr_read_u8(inp, r_in + x * 3 + 1) as i32
+                let c2 = ptr_read_u8(inp, r_in + x * 3 + 2) as i32
+                let idx = y * w + x
+                ptr_write_u8(planar.data, idx, c1 as u8)
+                ptr_write_u8(planar.data, plane_sz + idx, ((c0 - c1) & 255) as u8)
+                ptr_write_u8(planar.data, plane_sz * 2 + idx, ((c2 - c1) & 255) as u8)
+            }
+            if row_pad > 0 {
+                for p in 0..row_pad { pad_buf.push_u8(ptr_read_u8(inp, r_in + w * 3 + p)) }
+            }
+        }
+    }
+
+    out.clear()
+    out.reserve(24 + len)
+    out.push_u32_le(0x32564346)
+    out.push_u32_le(0)
+    out.push_u32_le(w as u32)
+    out.push_u32_le(h as u32)
+    out.push_u16_le(1)
+    out.push_u16_le(row_pad as u16)
+    out.push_u32_le(0)
+    let base_out = out.len
+    out.resize_zero(base_out + plane_sz * 3)
+    unsafe {
+        for pl in 0..3 {
+            let p_off = pl * plane_sz
+            for y in 0..h {
+                for x in 0..w {
+                    let idx = p_off + y * w + x
+                    let cur = ptr_read_u8(planar.data, idx) as i32
+                    let mut a: i32 = 0
+                    if x > 0 { a = ptr_read_u8(planar.data, idx - 1) as i32 }
+                    let mut b: i32 = 0
+                    if y > 0 { b = ptr_read_u8(planar.data, idx - w) as i32 }
+                    let mut c: i32 = 0
+                    if x > 0 && y > 0 { c = ptr_read_u8(planar.data, idx - w - 1) as i32 }
+                    let pred = fc9_med_pred(a, b, c)
+                    ptr_write_u8(out.data, base_out + idx, ((cur - pred) & 255) as u8)
+                }
+            }
+        }
+        if pad_buf.len > 0 { out.push_bytes(pad_buf.data, pad_buf.len) }
+        if rem > 0 { out.push_bytes(ptr_add(inp, total_px_data), rem) }
+    }
 }
 
 pub fn fc9_xform_video_v2_fwd(inp: ptr, len: i64, out: &mut Fc9Buf)

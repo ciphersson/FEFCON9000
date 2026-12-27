@@ -1122,6 +1122,34 @@ pub fn fc9_xform_apply(xform_id: i32, inp: ptr, len: i64, out: &mut Fc9Buf)
     out.clone_from_slice(inp, len)
 }
 
+pub fn fc9_xform_apply_ex(xform_id: i32, inp: ptr, len: i64, job_hint: i32, job_aux: i64, out: &mut Fc9Buf)
+    effects [alloc, concurrent, ffi, mut_global]
+{
+    if xform_id == 4 && job_hint >= 201 && job_hint <= 204 {
+        let mut ch: i32 = 1
+        let mut bits: i32 = 16
+        if job_hint == 202 { ch = 2 }
+        if job_hint == 203 { bits = 24 }
+        if job_hint == 204 {
+            ch = 2
+            bits = 24
+        }
+        fc9_xform_audio_v2_fwd_ex(inp, len, ch, bits, out)
+        return
+    }
+    if xform_id == 5 && job_hint == 210 && job_aux > 0 {
+        let sw = job_aux >> 16
+        let spad = job_aux & 65535
+        fc9_xform_video_v2_fwd_strip(inp, len, sw, spad, out)
+        return
+    }
+    if xform_id == 9 && job_hint >= 301 && job_hint <= 305 {
+        fc9_xform_quant_fwd_mode(inp, len, job_hint - 300, out)
+        return
+    }
+    fc9_xform_apply(xform_id, inp, len, out)
+}
+
 pub fn fc9_xform_invert(xform_id: i32, inp: ptr, len: i64, out: &mut Fc9Buf) -> bool
     effects [alloc]
 {

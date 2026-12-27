@@ -1397,7 +1397,7 @@ fn fc9_raw_codec_decompress_dict(codec_id: i32, comp: ptr, comp_len: i64, orig_l
     return fc9_rc_decode_cm(comp, comp_len, orig_len, out)
 }
 
-pub fn fc9_compress_block_dict(
+pub fn fc9_compress_block_dict_ex(
     inp: ptr,
     len: i64,
     req_codec: i32,
@@ -1407,6 +1407,8 @@ pub fn fc9_compress_block_dict(
     container_type: u8,
     dict_ptr: ptr,
     dict_len: i64,
+    job_hint: i32,
+    job_aux: i64,
     out: &mut Fc9Buf
 ) -> i32
     effects [alloc, concurrent, ffi, mut_global]
@@ -1421,8 +1423,30 @@ pub fn fc9_compress_block_dict(
     let auto_tag = fc9_classify_block(inp, len, ext_hint, container_type)
     let mut xform = req_xform
     let mut codec = req_codec
-    if xform < 0 { xform = auto_tag / 16 }
-    if codec < 0 { codec = auto_tag % 16 }
+    if xform < 0 {
+        xform = auto_tag / 16
+        if job_hint == 100 {
+            xform = 0
+        } else if job_hint >= 1 && job_hint <= 15 {
+            xform = job_hint
+        } else if job_hint >= 201 && job_hint <= 204 {
+            xform = 4
+        } else if job_hint == 210 {
+            xform = 5
+        } else if job_hint >= 301 && job_hint <= 305 {
+            xform = 9
+        }
+    }
+    if codec < 0 {
+        codec = auto_tag % 16
+        if job_hint >= 201 && job_hint <= 204 {
+            codec = 5
+        } else if job_hint == 210 {
+            codec = 5
+        } else if job_hint >= 301 && job_hint <= 305 {
+            codec = 4
+        }
+    }
     // FEF-STREAM is designed for raw max-throughput AVX2/SIMD streaming; skip slow LPT auto-xform
     if req_codec == 7 && req_xform < 0 {
         xform = 0
@@ -1430,7 +1454,7 @@ pub fn fc9_compress_block_dict(
 
     let mut xbuf = Fc9Buf::with_capacity(len + 64)
     if xform > 0 {
-        fc9_xform_apply(xform, inp, len, &mut xbuf)
+        fc9_xform_apply_ex(xform, inp, len, job_hint, job_aux, &mut xbuf)
     } else {
         xbuf.clone_from_slice(inp, len)
     }
@@ -1439,27 +1463,24 @@ pub fn fc9_compress_block_dict(
     let mut best_codec = codec
     let mut best_xform = xform
 
-    // Always pass dict only to FEF-HYPER (codec 2) on raw untransformed bytes when xform==0,
-    // or directly on transformed bytes if desired (both encoder & decoder match exact xform!).
     if codec == 4 && level >= 5 {
         let mut c_hyp = Fc9Buf::with_capacity(len + 64)
         fc9_raw_codec_compress_dict(2, xbuf.data, xbuf.len, level, dict_ptr, dict_len, &mut c_hyp)
         best_buf.clone_from_slice(c_hyp.data, c_hyp.len)
         best_codec = 2
 
+        let mut c_rans = Fc9Buf::with_capacity(len + 64)
+        fc9_raw_codec_compress_dict(6, xbuf.data, xbuf.len, level, dict_ptr, dict_len, &mut c_rans)
+        if c_rans.len < best_buf.len {
+            best_buf.clone_from_slice(c_rans.data, c_rans.len)
+            best_codec = 6
+        }
+
         let mut c_cm = Fc9Buf::with_capacity(len + 64)
         fc9_raw_codec_compress_dict(4, xbuf.data, xbuf.len, level, dict_ptr, dict_len, &mut c_cm)
         if c_cm.len < best_buf.len {
             best_buf.clone_from_slice(c_cm.data, c_cm.len)
             best_codec = 4
-        }
-        if level >= 7 {
-            let mut c_rans = Fc9Buf::with_capacity(len + 64)
-            fc9_raw_codec_compress_dict(6, xbuf.data, xbuf.len, level, dict_ptr, dict_len, &mut c_rans)
-            if c_rans.len < best_buf.len {
-                best_buf.clone_from_slice(c_rans.data, c_rans.len)
-                best_codec = 6
-            }
         }
         if xbuf.len <= 524288 && level >= 7 {
             let mut c_bwt = Fc9Buf::with_capacity(len + 64)
@@ -1469,7 +1490,6 @@ pub fn fc9_compress_block_dict(
                 best_codec = 3
             }
         }
-        // When LPT was applied, compare raw HYPER (unlocks pre-seeded LZ dicts!) and raw CM-NEURAL
         if xform == 1 && (level >= 6 || dict_len > 0) {
             let mut raw_hyp = Fc9Buf::with_capacity(len + 64)
             fc9_raw_codec_compress_dict(2, inp, len, level, dict_ptr, dict_len, &mut raw_hyp)
@@ -1490,7 +1510,6 @@ pub fn fc9_compress_block_dict(
                 }
             }
         }
-        // For token streams, also compete raw FEF-ULTRA (BWT) as a safety net
         if xform == 8 && level >= 7 && len <= 524288 {
             let mut raw_bwt = Fc9Buf::with_capacity(len + 64)
             fc9_raw_codec_compress_dict(3, inp, len, level, dict_ptr, dict_len, &mut raw_bwt)
@@ -1503,15 +1522,24 @@ pub fn fc9_compress_block_dict(
             }
         }
     } else if codec == 5 && level >= 5 {
-        let mut c_cm = Fc9Buf::with_capacity(len + 64)
-        fc9_raw_codec_compress_dict(5, xbuf.data, xbuf.len, level, dict_ptr, dict_len, &mut c_cm)
         let mut c_hyp = Fc9Buf::with_capacity(len + 64)
         fc9_raw_codec_compress_dict(2, xbuf.data, xbuf.len, level, dict_ptr, dict_len, &mut c_hyp)
-        best_buf.clone_from_slice(c_cm.data, c_cm.len)
-        best_codec = 5
-        if c_hyp.len < best_buf.len {
-            best_buf.clone_from_slice(c_hyp.data, c_hyp.len)
-            best_codec = 2
+        best_buf.clone_from_slice(c_hyp.data, c_hyp.len)
+        best_codec = 2
+
+        let mut c_rans = Fc9Buf::with_capacity(len + 64)
+        fc9_raw_codec_compress_dict(6, xbuf.data, xbuf.len, level, dict_ptr, dict_len, &mut c_rans)
+        if c_rans.len < best_buf.len {
+            best_buf.clone_from_slice(c_rans.data, c_rans.len)
+            best_codec = 6
+        }
+        if level >= 7 {
+            let mut c_cm = Fc9Buf::with_capacity(len + 64)
+            fc9_raw_codec_compress_dict(5, xbuf.data, xbuf.len, level, dict_ptr, dict_len, &mut c_cm)
+            if c_cm.len < best_buf.len {
+                best_buf.clone_from_slice(c_cm.data, c_cm.len)
+                best_codec = 5
+            }
         }
         if xbuf.len <= 524288 && level >= 6 {
             let mut c_bwt = Fc9Buf::with_capacity(len + 64)
@@ -1520,6 +1548,18 @@ pub fn fc9_compress_block_dict(
                 best_buf.clone_from_slice(c_bwt.data, c_bwt.len)
                 best_codec = 3
             }
+        }
+    } else if codec == 2 && (xform == 2 || xform == 3 || xform == 4 || xform == 7 || xform == 9) {
+        let mut c_hyp = Fc9Buf::with_capacity(len + 64)
+        fc9_raw_codec_compress_dict(2, xbuf.data, xbuf.len, level, dict_ptr, dict_len, &mut c_hyp)
+        best_buf.clone_from_slice(c_hyp.data, c_hyp.len)
+        best_codec = 2
+
+        let mut c_rans = Fc9Buf::with_capacity(len + 64)
+        fc9_raw_codec_compress_dict(6, xbuf.data, xbuf.len, level, dict_ptr, dict_len, &mut c_rans)
+        if c_rans.len < best_buf.len {
+            best_buf.clone_from_slice(c_rans.data, c_rans.len)
+            best_codec = 6
         }
     } else {
         fc9_raw_codec_compress_dict(codec, xbuf.data, xbuf.len, level, dict_ptr, dict_len, &mut best_buf)
@@ -1538,6 +1578,23 @@ pub fn fc9_compress_block_dict(
         return 0
     }
     return best_xform * 16 + best_codec
+}
+
+pub fn fc9_compress_block_dict(
+    inp: ptr,
+    len: i64,
+    req_codec: i32,
+    req_xform: i32,
+    level: i32,
+    ext_hint: &str,
+    container_type: u8,
+    dict_ptr: ptr,
+    dict_len: i64,
+    out: &mut Fc9Buf
+) -> i32
+    effects [alloc, concurrent, ffi, mut_global]
+{
+    return fc9_compress_block_dict_ex(inp, len, req_codec, req_xform, level, ext_hint, container_type, dict_ptr, dict_len, 0, 0, out)
 }
 
 pub fn fc9_decompress_block_dict(

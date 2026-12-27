@@ -1,4 +1,4 @@
-// FEFCON9000 v0.1.0-alpha - Shared Cross-Platform CLI Implementation
+// FEFCON9000 v0.2.0-alpha - Shared Cross-Platform CLI Implementation
 // Included by both src/main.fef9 (Windows) and src/main_linux.fef9 (Linux) — zero duplication!
 // Written 100% in FEF9 (https://github.com/ciphersson/FEF9)
 // Author: Frank Forrester (http://frankforrester.com) | MIT License
@@ -7,7 +7,7 @@ fn fc9_print_about()
     effects [io]
 {
     println_str("================================================================")
-    println_str("  FEFCON9000 v0.1.0-alpha (Experimental Pure-FEF9 Compression)")
+    println_str("  FEFCON9000 v0.2.0-alpha (Experimental Pure-FEF9 Compression)")
     println_str("  Single-container research workbench (LLVM 20, Zero C Deps)")
     println_str("----------------------------------------------------------------")
     println_str("  Author Website : http://frankforrester.com")
@@ -60,7 +60,7 @@ fn fc9_print_help()
     println_str("  -t<type>          feff (default) | fefAI | fefM | fefV | fefI | fefD | fefX")
     println_str("  -m<codec>         auto | store | fast | stream | hyper | ultra | ai | media | rans")
     println_str("  --xform=<id>      auto | none | lpt | bemt32 | bemt16 | ai-tensor | ai-quant | tokens | audio | video | bcj")
-    println_str("  --profile=<name>  realtime | balanced | max | ai-rag")
+    println_str("  --profile=<name>  realtime | balanced | max | ai-fast | ai-rag")
     println_str("  --fast-hash       Skip SHA-256/BLAKE3/Bloom; use fast per-chunk XXH64 only")
     println_str("  --full-hash       Force full SHA-256 + BLAKE3 + Bloom (even on -mstream)")
     println_str("  --ai-index        Force Bloom-128 RAG index (even on -mstream)")
@@ -203,6 +203,13 @@ pub fn fc9_cli_main() -> i32
             } else if fc9_str_eq(prof.as_str(), "max") {
                 opts.codec_id = 4
                 opts.level = 8
+            } else if fc9_str_eq(prof.as_str(), "ai-fast") {
+                opts.container_type = 65
+                opts.codec_id = 6
+                opts.level = 6
+                opts.block_size = 1048576
+                if !explicit_full_hash { opts.fast_hash = true }
+                if !explicit_ai_index { opts.ai_index = false }
             } else if fc9_str_eq(prof.as_str(), "ai-rag") {
                 opts.container_type = 65
                 opts.codec_id = 4

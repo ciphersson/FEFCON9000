@@ -539,11 +539,13 @@ pub fn fc9_xform_tokens_inv(inp: ptr, len: i64, out: &mut Fc9Buf) -> bool
 }
 
 // ============================================================================
-// v3.0 Innovation 1: Modern LLM Quantized Tensor Transform ("F9QT", xform ID 9)
+// v0.2.0 Innovation 1: Modern LLM Quantized Tensor Transform ("F9QT", xform ID 9)
 // Supports:
-//   mode 1 = BF16 (rotl16 exponent-aligned 8-bit exp delta + mantissa plane)
+//   mode 1 = BF16/F16 (rotl16 exponent-aligned 8-bit exp delta + mantissa plane)
 //   mode 2 = GGUF Q8_0 (34-byte blocks: 2B FP16 scale plane + 32B INT8 weight plane)
 //   mode 3 = GGUF Q4_0 (18-byte blocks: 2B FP16 scale plane + low-nibble + high-nibble planes)
+//   mode 4 = GGUF Q4_K (144-byte blocks: 2B d + 2B dmin + 12B scales + 128B qs nibble-split)
+//   mode 5 = GGUF Q6_K (210-byte blocks: 128B ql + 64B qh + 16B scales + 2B d)
 // Header (12 bytes): [magic "F9QT" u32][mode u8][0,0,0][orig_len u32]
 // 100% bijective SHA-256 bit-exact inverse on all inputs.
 // ============================================================================
@@ -554,7 +556,6 @@ fn fc9_quant_detect_mode(inp: ptr, len: i64) -> i32
     effects [no_alloc]
 {
     if len >= 34 && (len % 34) == 0 {
-        // Probe Q8_0: FP16 scale high bytes (offset 1 mod 34) cluster tightly
         let nblk = len / 34
         let mut samp = nblk
         if samp > 256 { samp = 256 }
@@ -595,11 +596,14 @@ fn fc9_quant_detect_mode(inp: ptr, len: i64) -> i32
     return 1
 }
 
-pub fn fc9_xform_quant_fwd(inp: ptr, len: i64, out: &mut Fc9Buf)
+pub fn fc9_xform_quant_fwd_mode(inp: ptr, len: i64, force_mode: i32, out: &mut Fc9Buf)
     effects [alloc]
 {
     out.clear()
-    let mode = fc9_quant_detect_mode(inp, len)
+    let mut mode = force_mode
+    if mode <= 0 || mode > 5 {
+        mode = fc9_quant_detect_mode(inp, len)
+    }
     out.reserve(12 + len)
     out.push_u32_le(FC9_QUANT_MAGIC)
     out.push_u8(mode as u8)
@@ -612,7 +616,7 @@ pub fn fc9_xform_quant_fwd(inp: ptr, len: i64, out: &mut Fc9Buf)
 
     unsafe {
         if mode == 2 {
-            // Q8_0: 34-byte blocks -> [scale_hi plane][scale_lo plane][32B weights transposed/grouped]
+            // Q8_0: 34-byte blocks -> [scale_hi delta][scale_lo][32B weights]
             let nblk = len / 34
             let rem = len - nblk * 34
             let p_shi = body
@@ -634,7 +638,7 @@ pub fn fc9_xform_quant_fwd(inp: ptr, len: i64, out: &mut Fc9Buf)
             return
         }
         if mode == 3 {
-            // Q4_0: 18-byte blocks -> [scale_hi delta][scale_lo][low_nibbles packed][high_nibbles packed]
+            // Q4_0: 18-byte blocks -> [scale_hi delta][scale_lo][low_nibbles][high_nibbles]
             let nblk = len / 18
             let rem = len - nblk * 18
             let p_shi = body
@@ -649,7 +653,6 @@ pub fn fc9_xform_quant_fwd(inp: ptr, len: i64, out: &mut Fc9Buf)
                 ptr_write_u8(out.data, p_shi + b, ((hi - prev_hi) & 255) as u8)
                 prev_hi = hi
                 ptr_write_u8(out.data, p_slo + b, lo)
-                // Re-pack 16 quantized bytes (32 4-bit weights) into 8 low-nibble bytes + 8 high-nibble bytes
                 for k in 0..8 {
                     let a = ptr_read_u8(inp, src_o + 2 + k * 2)
                     let c = ptr_read_u8(inp, src_o + 2 + k * 2 + 1)
@@ -664,9 +667,81 @@ pub fn fc9_xform_quant_fwd(inp: ptr, len: i64, out: &mut Fc9Buf)
             }
             return
         }
-        // mode 1: BF16 dedicated rotl16 + exponent plane delta
+        if mode == 4 {
+            // Q4_K: 144-byte blocks (2B d, 2B dmin, 12B scales, 128B qs)
+            let nblk = len / 144
+            let rem = len - nblk * 144
+            let p_dhi = body
+            let p_dlo = body + nblk
+            let p_mhi = body + nblk * 2
+            let p_mlo = body + nblk * 3
+            let p_sc = body + nblk * 4
+            let p_lo_n = p_sc + nblk * 12
+            let p_hi_n = p_lo_n + nblk * 64
+            let mut prev_dhi: i32 = 0
+            let mut prev_mhi: i32 = 0
+            for b in 0..nblk {
+                let src_o = b * 144
+                let dlo = ptr_read_u8(inp, src_o)
+                let dhi = ptr_read_u8(inp, src_o + 1) as i32
+                let mlo = ptr_read_u8(inp, src_o + 2)
+                let mhi = ptr_read_u8(inp, src_o + 3) as i32
+                ptr_write_u8(out.data, p_dhi + b, ((dhi - prev_dhi) & 255) as u8)
+                prev_dhi = dhi
+                ptr_write_u8(out.data, p_dlo + b, dlo)
+                ptr_write_u8(out.data, p_mhi + b, ((mhi - prev_mhi) & 255) as u8)
+                prev_mhi = mhi
+                ptr_write_u8(out.data, p_mlo + b, mlo)
+                fc9_copy_bytes(ptr_add(out.data, p_sc + b * 12), ptr_add(inp, src_o + 4), 12)
+                for k in 0..64 {
+                    let a = ptr_read_u8(inp, src_o + 16 + k * 2)
+                    let c = ptr_read_u8(inp, src_o + 16 + k * 2 + 1)
+                    let lo_pair = (a & 15) | ((c & 15) << 4)
+                    let hi_pair = ((a >> 4) & 15) | (((c >> 4) & 15) << 4)
+                    ptr_write_u8(out.data, p_lo_n + b * 64 + k, lo_pair)
+                    ptr_write_u8(out.data, p_hi_n + b * 64 + k, hi_pair)
+                }
+            }
+            if rem > 0 {
+                fc9_copy_bytes(ptr_add(out.data, body + nblk * 144), ptr_add(inp, nblk * 144), rem)
+            }
+            return
+        }
+        if mode == 5 {
+            // Q6_K: 210-byte blocks (128B ql, 64B qh, 16B scales, 2B d)
+            let nblk = len / 210
+            let rem = len - nblk * 210
+            let p_dhi = body
+            let p_dlo = body + nblk
+            let p_sc = body + nblk * 2
+            let p_qh = p_sc + nblk * 16
+            let p_ql = p_qh + nblk * 64
+            let mut prev_dhi: i32 = 0
+            for b in 0..nblk {
+                let src_o = b * 210
+                let dlo = ptr_read_u8(inp, src_o + 208)
+                let dhi = ptr_read_u8(inp, src_o + 209) as i32
+                ptr_write_u8(out.data, p_dhi + b, ((dhi - prev_dhi) & 255) as u8)
+                prev_dhi = dhi
+                ptr_write_u8(out.data, p_dlo + b, dlo)
+                fc9_copy_bytes(ptr_add(out.data, p_sc + b * 16), ptr_add(inp, src_o + 192), 16)
+                fc9_copy_bytes(ptr_add(out.data, p_qh + b * 64), ptr_add(inp, src_o + 128), 64)
+                fc9_copy_bytes(ptr_add(out.data, p_ql + b * 128), ptr_add(inp, src_o), 128)
+            }
+            if rem > 0 {
+                fc9_copy_bytes(ptr_add(out.data, body + nblk * 210), ptr_add(inp, nblk * 210), rem)
+            }
+            return
+        }
+        // mode 1: BF16/F16 dedicated rotl16 + exponent plane delta
         fc9_slice_fwd(2, inp, len, ptr_add(out.data, body))
     }
+}
+
+pub fn fc9_xform_quant_fwd(inp: ptr, len: i64, out: &mut Fc9Buf)
+    effects [alloc]
+{
+    fc9_xform_quant_fwd_mode(inp, len, 0, out)
 }
 
 pub fn fc9_xform_quant_inv(inp: ptr, len: i64, out: &mut Fc9Buf) -> bool
@@ -731,6 +806,70 @@ pub fn fc9_xform_quant_inv(inp: ptr, len: i64, out: &mut Fc9Buf) -> bool
             }
             if rem > 0 {
                 fc9_copy_bytes(ptr_add(out.data, nblk * 18), ptr_add(inp, 12 + nblk * 18), rem)
+            }
+            return true
+        }
+        if mode == 4 {
+            let nblk = orig_len / 144
+            let rem = orig_len - nblk * 144
+            let p_dhi = 12
+            let p_dlo = 12 + nblk
+            let p_mhi = 12 + nblk * 2
+            let p_mlo = 12 + nblk * 3
+            let p_sc = 12 + nblk * 4
+            let p_lo_n = p_sc + nblk * 12
+            let p_hi_n = p_lo_n + nblk * 64
+            let mut prev_dhi: i32 = 0
+            let mut prev_mhi: i32 = 0
+            for b in 0..nblk {
+                let dhi = (prev_dhi + (ptr_read_u8(inp, p_dhi + b) as i32)) & 255
+                prev_dhi = dhi
+                let dlo = ptr_read_u8(inp, p_dlo + b)
+                let mhi = (prev_mhi + (ptr_read_u8(inp, p_mhi + b) as i32)) & 255
+                prev_mhi = mhi
+                let mlo = ptr_read_u8(inp, p_mlo + b)
+                let dst_o = b * 144
+                ptr_write_u8(out.data, dst_o, dlo)
+                ptr_write_u8(out.data, dst_o + 1, dhi as u8)
+                ptr_write_u8(out.data, dst_o + 2, mlo)
+                ptr_write_u8(out.data, dst_o + 3, mhi as u8)
+                fc9_copy_bytes(ptr_add(out.data, dst_o + 4), ptr_add(inp, p_sc + b * 12), 12)
+                for k in 0..64 {
+                    let lo_pair = ptr_read_u8(inp, p_lo_n + b * 64 + k)
+                    let hi_pair = ptr_read_u8(inp, p_hi_n + b * 64 + k)
+                    let a = (lo_pair & 15) | ((hi_pair & 15) << 4)
+                    let c = ((lo_pair >> 4) & 15) | (((hi_pair >> 4) & 15) << 4)
+                    ptr_write_u8(out.data, dst_o + 16 + k * 2, a)
+                    ptr_write_u8(out.data, dst_o + 16 + k * 2 + 1, c)
+                }
+            }
+            if rem > 0 {
+                fc9_copy_bytes(ptr_add(out.data, nblk * 144), ptr_add(inp, 12 + nblk * 144), rem)
+            }
+            return true
+        }
+        if mode == 5 {
+            let nblk = orig_len / 210
+            let rem = orig_len - nblk * 210
+            let p_dhi = 12
+            let p_dlo = 12 + nblk
+            let p_sc = 12 + nblk * 2
+            let p_qh = p_sc + nblk * 16
+            let p_ql = p_qh + nblk * 64
+            let mut prev_dhi: i32 = 0
+            for b in 0..nblk {
+                let dhi = (prev_dhi + (ptr_read_u8(inp, p_dhi + b) as i32)) & 255
+                prev_dhi = dhi
+                let dlo = ptr_read_u8(inp, p_dlo + b)
+                let dst_o = b * 210
+                fc9_copy_bytes(ptr_add(out.data, dst_o), ptr_add(inp, p_ql + b * 128), 128)
+                fc9_copy_bytes(ptr_add(out.data, dst_o + 128), ptr_add(inp, p_qh + b * 64), 64)
+                fc9_copy_bytes(ptr_add(out.data, dst_o + 192), ptr_add(inp, p_sc + b * 16), 16)
+                ptr_write_u8(out.data, dst_o + 208, dlo)
+                ptr_write_u8(out.data, dst_o + 209, dhi as u8)
+            }
+            if rem > 0 {
+                fc9_copy_bytes(ptr_add(out.data, nblk * 210), ptr_add(inp, 12 + nblk * 210), rem)
             }
             return true
         }

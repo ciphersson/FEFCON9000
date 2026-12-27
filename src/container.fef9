@@ -617,6 +617,16 @@ pub fn fc9_create_archive_prog(input_paths: &Vec<String>, out_path: &str, opts: 
             let ext = fc9_path_ext_lower(rpath)
             let mut off: i64 = 0
             let mut f_chunks: i64 = 0
+            let mut plan_offs: Vec<i64> = Vec::<i64>::new()
+            let mut plan_lens: Vec<i64> = Vec::<i64>::new()
+            let mut plan_hints: Vec<i64> = Vec::<i64>::new()
+            let mut plan_auxs: Vec<i64> = Vec::<i64>::new()
+            let use_plan = (!opts.dedup) && (opts.codec_id != 7) && (opts.xform_id < 0)
+            if use_plan {
+                fc9_plan_file_chunks(file_buf.data, fsize, blk_sz, ext.as_str(), &mut plan_offs, &mut plan_lens, &mut plan_hints, &mut plan_auxs)
+            }
+            let mut p_idx: i64 = 0
+            let p_cnt = plan_offs.len()
             while off < fsize {
                 if opts.dedup {
                     // FastCDC content-defined chunking + zero-copy SHA-256 deduplication
@@ -744,7 +754,17 @@ pub fn fc9_create_archive_prog(input_paths: &Vec<String>, out_path: &str, opts: 
                 let mut bcount: i64 = 0
                 while bcount < max_batch && off < fsize {
                     let mut take = fsize - off
-                    if take > blk_sz { take = blk_sz }
+                    let mut j_hint: i64 = 0
+                    let mut j_aux: i64 = 0
+                    if use_plan && p_idx < p_cnt {
+                        take = plan_lens.get(p_idx).unwrap_or(take)
+                        if take > fsize - off { take = fsize - off }
+                        j_hint = plan_hints.get(p_idx).unwrap_or(0)
+                        j_aux = plan_auxs.get(p_idx).unwrap_or(0)
+                        p_idx += 1
+                    } else {
+                        if take > blk_sz { take = blk_sz }
+                    }
                     unsafe {
                         let cp_ptr = ptr_add(file_buf.data, off)
                         if opts.ai_index {
@@ -756,6 +776,8 @@ pub fn fc9_create_archive_prog(input_paths: &Vec<String>, out_path: &str, opts: 
                         ptr_write_u64(jp, 0, ptr_to_u64(cp_ptr))
                         ptr_write_u64(jp, 1, take as u64)
                         ptr_write_u64(jp, 6, (total_chunks + bcount) as u64)
+                        ptr_write_u64(jp, 8, j_hint as u64)
+                        ptr_write_u64(jp, 9, j_aux as u64)
                     }
                     off += take
                     bcount += 1
