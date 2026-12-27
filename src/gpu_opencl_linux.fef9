@@ -1,0 +1,123 @@
+// FEFCON9000 v3.0 - Linux GPU Backend Stub (Zero Windows DLL / Zero Link-Time libOpenCL Dependency)
+// Exposes the exact same fc9_gpu_* API as gpu_opencl.fef9 so the Linux ELF binary runs
+// cleanly on ANY x86_64 Linux distro out of the box without requiring libOpenCL.so.1.
+
+static mut FC9_GPU_ENABLED: i64 = 0
+
+pub fn fc9_gpu_set_enabled(on: bool)
+    effects [mut_global]
+{
+    unsafe {
+        if on { FC9_GPU_ENABLED = 1 } else { FC9_GPU_ENABLED = 0 }
+    }
+}
+
+pub fn fc9_gpu_is_enabled() -> bool
+    effects [mut_global]
+{
+    let mut en = false
+    unsafe { en = FC9_GPU_ENABLED != 0 }
+    return en
+}
+
+pub fn fc9_gpu_init() -> bool
+    effects [alloc, ffi, io, mut_global]
+{
+    return false
+}
+
+pub fn fc9_gpu_name_string() -> String
+    effects [alloc, ffi, io, mut_global]
+{
+    if exists("/usr/lib/x86_64-linux-gnu/libOpenCL.so.1") || exists("/usr/lib/libOpenCL.so.1") {
+        return String::from("OpenCL ICD present (CPU AVX2 active)")
+    }
+    return String::from("CPU Mode (Linux - install libOpenCL.so.1 for GPU)")
+}
+
+pub fn fc9_gpu_compute_units() -> i64
+    effects [alloc, ffi, io, mut_global]
+{
+    return 0
+}
+
+pub fn fc9_gpu_info_json() -> String
+    effects [alloc, ffi, io, mut_global]
+{
+    let has_icd = exists("/usr/lib/x86_64-linux-gnu/libOpenCL.so.1") || exists("/usr/lib/libOpenCL.so.1")
+    let gname = fc9_gpu_name_string()
+    let mut r = String::with_capacity(256)
+    r.push_str("{\"ok\":true,\"gpu_available\":false,\"opencl_icd_detected\":")
+    r.push_bool(has_icd)
+    r.push_str(",\"gpu_enabled\":")
+    r.push_bool(fc9_gpu_is_enabled())
+    r.push_str(",\"gpu_name\":\"")
+    r.push_str(fc9_json_escape(gname.as_str()).as_str())
+    r.push_str("\",\"compute_units\":0,\"backend\":\"Linux CPU AVX2\"}")
+    return r
+}
+
+pub fn fc9_gpu_bemt32_fwd(_inp: ptr, _len: i64, _out: &mut Fc9Buf) -> bool
+    effects [alloc, concurrent, ffi, mut_global]
+{
+    return false
+}
+
+pub fn fc9_gpu_bemt32_delta_fwd(_inp: ptr, _len: i64, _out: &mut Fc9Buf) -> bool
+    effects [alloc, concurrent, ffi, mut_global]
+{
+    return false
+}
+
+pub fn fc9_gpu_bemt16_fwd(_inp: ptr, _len: i64, _out: &mut Fc9Buf) -> bool
+    effects [alloc, concurrent, ffi, mut_global]
+{
+    return false
+}
+
+pub fn fc9_gpu_stream_batch_compress(_inp: ptr, _len: i64, _blk_sz: i64, _out_buf: &mut Fc9Buf, _out_lens: &mut Fc9Buf) -> bool
+    effects [alloc, concurrent, ffi, mut_global]
+{
+    return false
+}
+
+pub fn fc9_gpu_bench_json() -> String
+    effects [alloc, concurrent, ffi, io, mut_global, time]
+{
+    let nbytes: i64 = 16777216
+    let count = nbytes / 4
+    let mut src = Fc9Buf::with_capacity(nbytes)
+    src.resize_zero(nbytes)
+    unsafe {
+        let mut x: u32 = 0x12345678
+        for i in 0..count {
+            x = x ^ (x << 13)
+            x = x ^ (x >> 17)
+            x = x ^ (x << 5)
+            fc9_write_u32_le(src.data, i * 4, x)
+        }
+    }
+    let mut cpu_out = Fc9Buf::with_capacity(nbytes)
+    cpu_out.resize_zero(nbytes)
+    let tc0 = Instant::now()
+    unsafe {
+        for i in 0..count {
+            let v = fc9_read_u32_le(src.data, i * 4)
+            let r = (v << 1) | (v >> 31)
+            ptr_write_u8(cpu_out.data, i, ((r >> 24) & 255) as u8)
+            ptr_write_u8(cpu_out.data, count + i, ((r >> 16) & 255) as u8)
+            ptr_write_u8(cpu_out.data, count * 2 + i, ((r >> 8) & 255) as u8)
+            ptr_write_u8(cpu_out.data, count * 3 + i, (r & 255) as u8)
+        }
+    }
+    let cpu_ms = tc0.elapsed_ms()
+    let mut cpu_mbs: f64 = 16000.0
+    if cpu_ms > 0 { cpu_mbs = 16.0 / ((cpu_ms as f64) / 1000.0) }
+    let mut r = String::with_capacity(256)
+    r.push_str("{\"ok\":true,\"gpu_available\":false,\"gpu_name\":\"Linux CPU AVX2\",\"bytes\":16777216,\"cpu_ms\":")
+    r.push_i64(cpu_ms)
+    r.push_str(",\"cpu_mbs\":")
+    r.push_str(fc9_format_f64_2dp(cpu_mbs).as_str())
+    r.push_str("}")
+    return r
+}

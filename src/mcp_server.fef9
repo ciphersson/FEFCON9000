@@ -1,0 +1,196 @@
+// FEFCON9000 v2.0 - Phase 2: Native Zero-Dependency MCP Server (`fefcon9000 mcp`)
+// Speaks JSON-RPC 2.0 over stdio (newline-delimited) so AI agents & IDEs can
+// inspect archives, search compressed text without unpacking, pull single chunks in O(1),
+// compress/extract archives, and compute hashes directly from tool calls!
+
+fn fc9_mcp_read_line(out: &mut String) -> bool
+    effects [alloc, io]
+{
+    out.clear()
+    let mut b: u8 = 0
+    let mut any = false
+    unsafe {
+        loop {
+            let n = io_read_stdin(&mut b, 1)
+            if n <= 0 { break }
+            any = true
+            if b == 10 { break }
+            if b != 13 { out.push_byte(b) }
+        }
+    }
+    return any
+}
+
+fn fc9_mcp_write_line(s: &str)
+    effects [io]
+{
+    let _ = io_write_stdout(s.ptr, s.len)
+    let _ = io_write_stdout("\n", 1)
+}
+
+fn fc9_mcp_extract_id_raw(line: &str) -> String
+    effects [alloc]
+{
+    let idx = fc9_str_find(line, "\"id\"")
+    if idx < 0 { return String::from("null") }
+    let mut p = idx + 4
+    unsafe {
+        while p < line.len && ptr_read_u8(line.ptr, p) != 58 { p += 1 }
+        if p >= line.len { return String::from("null") }
+        p += 1
+        while p < line.len && (ptr_read_u8(line.ptr, p) == 32 || ptr_read_u8(line.ptr, p) == 9) { p += 1 }
+        if p >= line.len { return String::from("null") }
+        let c0 = ptr_read_u8(line.ptr, p)
+        if c0 == 34 {
+            let start = p
+            p += 1
+            while p < line.len && ptr_read_u8(line.ptr, p) != 34 { p += 1 }
+            return fc9_str_substr(line, start, p + 1)
+        }
+        let start = p
+        while p < line.len {
+            let b = ptr_read_u8(line.ptr, p)
+            if b == 44 || b == 125 || b == 32 || b == 10 || b == 13 { break }
+            p += 1
+        }
+        return fc9_str_substr(line, start, p)
+    }
+}
+
+fn fc9_mcp_tool_text_resp(id_raw: &str, text_json: &str) -> String
+    effects [alloc]
+{
+    let mut r = String::with_capacity(text_json.len + 128)
+    r.push_str("{\"jsonrpc\":\"2.0\",\"id\":")
+    r.push_str(id_raw)
+    r.push_str(",\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"")
+    r.push_str(fc9_json_escape(text_json).as_str())
+    r.push_str("\"}]}}")
+    return r
+}
+
+fn fc9_mcp_search(arch_path: &str, query: &str, password: &str, dict_path: &str) -> String
+    effects [alloc, io, time]
+{
+    return fc9_search_archive_json(arch_path, query, password, "", dict_path)
+}
+
+pub fn fc9_run_mcp_server() -> i32
+    effects [alloc, concurrent, env, ffi, io, mut_global, rand, time]
+{
+    let mut line = String::new()
+    loop {
+        if !fc9_mcp_read_line(&mut line) { break }
+        if line.len() == 0 { continue }
+        let method = fc9_json_extract_str(line.as_str(), "method")
+        let id_raw = fc9_mcp_extract_id_raw(line.as_str())
+
+        if fc9_str_eq(method.as_str(), "notifications/initialized") {
+            continue
+        }
+        if fc9_str_eq(method.as_str(), "initialize") {
+            let mut r = String::from("{\"jsonrpc\":\"2.0\",\"id\":")
+            r.push_str(id_raw.as_str())
+            r.push_str(",\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"fefcon9000\",\"version\":\"3.0.0\"}}}")
+            fc9_mcp_write_line(r.as_str())
+            continue
+        }
+        if fc9_str_eq(method.as_str(), "tools/list") {
+            let mut r = String::from("{\"jsonrpc\":\"2.0\",\"id\":")
+            r.push_str(id_raw.as_str())
+            r.push_str(",\"result\":{\"tools\":[")
+            r.push_str("{\"name\":\"fefcon_inspect\",\"description\":\"Inspect a .fef* archive manifest, chunks, codec, and crypto metadata.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"archive\":{\"type\":\"string\"},\"password\":{\"type\":\"string\"}},\"required\":[\"archive\"]}},")
+            r.push_str("{\"name\":\"fefcon_read_chunk\",\"description\":\"O(1) random-access decompress a single chunk from an archive with SHA-256 and latency.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"archive\":{\"type\":\"string\"},\"chunk_id\":{\"type\":\"integer\"},\"password\":{\"type\":\"string\"},\"dict\":{\"type\":\"string\"}},\"required\":[\"archive\",\"chunk_id\"]}},")
+            r.push_str("{\"name\":\"fefcon_search\",\"description\":\"Search for text inside a compressed archive without unpacking it to disk.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"archive\":{\"type\":\"string\"},\"query\":{\"type\":\"string\"},\"password\":{\"type\":\"string\"},\"dict\":{\"type\":\"string\"}},\"required\":[\"archive\",\"query\"]}},")
+            r.push_str("{\"name\":\"fefcon_compress\",\"description\":\"Compress a file or folder into .fefAI, .feff, .fefM, .fefV, .fefI, .fefD, or .fefX.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"input\":{\"type\":\"string\"},\"output\":{\"type\":\"string\"},\"level\":{\"type\":\"integer\"},\"threads\":{\"type\":\"integer\"},\"dict\":{\"type\":\"string\"},\"password\":{\"type\":\"string\"}},\"required\":[\"input\",\"output\"]}},")
+            r.push_str("{\"name\":\"fefcon_extract\",\"description\":\"Extract and verify SHA-256 + BLAKE3 integrity of an archive.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"archive\":{\"type\":\"string\"},\"out_dir\":{\"type\":\"string\"},\"password\":{\"type\":\"string\"},\"dict\":{\"type\":\"string\"}},\"required\":[\"archive\",\"out_dir\"]}},")
+            r.push_str("{\"name\":\"fefcon_hash\",\"description\":\"Compute CRC32, XXH64, SHA-256, SHA-512, SHA3-256, BLAKE2b-256, and BLAKE3 of a file.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}},\"required\":[\"path\"]}},")
+            r.push_str("{\"name\":\"fefcon_repair\",\"description\":\"Verify and repair a damaged archive using its GF(256) Reed-Solomon recovery record.\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"archive\":{\"type\":\"string\"},\"output\":{\"type\":\"string\"}},\"required\":[\"archive\"]}}")
+            r.push_str("]}}")
+            fc9_mcp_write_line(r.as_str())
+            continue
+        }
+        if fc9_str_eq(method.as_str(), "tools/call") {
+            let tname = fc9_json_extract_str(line.as_str(), "name")
+            let mut result_json = String::from("{\"ok\":false,\"error\":\"Unknown tool\"}")
+            if fc9_str_eq(tname.as_str(), "fefcon_inspect") {
+                let arch = fc9_json_extract_str(line.as_str(), "archive")
+                let pw = fc9_json_extract_str(line.as_str(), "password")
+                result_json = fc9_list_archive_json_ex(arch.as_str(), pw.as_str(), "")
+            } else if fc9_str_eq(tname.as_str(), "fefcon_read_chunk") {
+                let arch = fc9_json_extract_str(line.as_str(), "archive")
+                let cid = fc9_json_extract_i64(line.as_str(), "chunk_id", 0)
+                let pw = fc9_json_extract_str(line.as_str(), "password")
+                let dp = fc9_json_extract_str(line.as_str(), "dict")
+                let t0 = Instant::now()
+                let mut raw = Fc9Buf::new()
+                let mut err = String::new()
+                if fc9_extract_single_chunk_raw(arch.as_str(), cid, pw.as_str(), "", dp.as_str(), &mut raw, &mut err) {
+                    let us = t0.elapsed_ns() / 1000
+                    let mut p_len = raw.len
+                    if p_len > 2048 { p_len = 2048 }
+                    let mut prev: &str = ""
+                    unsafe { prev = str_slice_from_raw(raw.data, p_len) }
+                    let sha = fc9_sha256_hex_buf(raw.data, raw.len)
+                    result_json = String::with_capacity(p_len + 256)
+                    result_json.push_str("{\"ok\":true,\"chunk_id\":")
+                    result_json.push_i64(cid)
+                    result_json.push_str(",\"bytes\":")
+                    result_json.push_i64(raw.len)
+                    result_json.push_str(",\"latency_us\":")
+                    result_json.push_i64(us)
+                    result_json.push_str(",\"sha256\":\"")
+                    result_json.push_str(sha.as_str())
+                    result_json.push_str("\",\"preview\":\"")
+                    result_json.push_str(fc9_json_escape(prev).as_str())
+                    result_json.push_str("\"}")
+                } else {
+                    result_json = String::from("{\"ok\":false,\"error\":\"")
+                    result_json.push_str(fc9_json_escape(err.as_str()).as_str())
+                    result_json.push_str("\"}")
+                }
+            } else if fc9_str_eq(tname.as_str(), "fefcon_search") {
+                let arch = fc9_json_extract_str(line.as_str(), "archive")
+                let q = fc9_json_extract_str(line.as_str(), "query")
+                let pw = fc9_json_extract_str(line.as_str(), "password")
+                let dp = fc9_json_extract_str(line.as_str(), "dict")
+                result_json = fc9_mcp_search(arch.as_str(), q.as_str(), pw.as_str(), dp.as_str())
+            } else if fc9_str_eq(tname.as_str(), "fefcon_compress") {
+                let inp = fc9_json_extract_str(line.as_str(), "input")
+                let outp = fc9_json_extract_str(line.as_str(), "output")
+                let mut opts = fc9_default_opts()
+                opts.container_type = fc9_type_byte_from_ext(outp.as_str())
+                opts.level = fc9_json_extract_i64(line.as_str(), "level", 7) as i32
+                opts.threads = fc9_json_extract_i64(line.as_str(), "threads", 4) as i32
+                opts.dict_path = fc9_json_extract_str(line.as_str(), "dict")
+                opts.password = fc9_json_extract_str(line.as_str(), "password")
+                let mut inputs: Vec<String> = Vec::<String>::new()
+                inputs.push(inp)
+                result_json = fc9_create_archive(&inputs, outp.as_str(), &opts)
+            } else if fc9_str_eq(tname.as_str(), "fefcon_extract") {
+                let arch = fc9_json_extract_str(line.as_str(), "archive")
+                let odir = fc9_json_extract_str(line.as_str(), "out_dir")
+                let pw = fc9_json_extract_str(line.as_str(), "password")
+                let dp = fc9_json_extract_str(line.as_str(), "dict")
+                result_json = fc9_extract_archive_ex(arch.as_str(), odir.as_str(), pw.as_str(), "", dp.as_str(), 4, false, false)
+            } else if fc9_str_eq(tname.as_str(), "fefcon_hash") {
+                result_json = fc9_api_hash(line.as_str())
+            } else if fc9_str_eq(tname.as_str(), "fefcon_repair") {
+                let arch = fc9_json_extract_str(line.as_str(), "archive")
+                let outp = fc9_json_extract_str(line.as_str(), "output")
+                result_json = fc9_fec_repair_archive(arch.as_str(), outp.as_str())
+            }
+            let resp = fc9_mcp_tool_text_resp(id_raw.as_str(), result_json.as_str())
+            fc9_mcp_write_line(resp.as_str())
+            continue
+        }
+        // Fallback: return empty ok object for unknown request with id
+        if !fc9_str_eq(id_raw.as_str(), "null") {
+            let mut r = String::from("{\"jsonrpc\":\"2.0\",\"id\":")
+            r.push_str(id_raw.as_str())
+            r.push_str(",\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}")
+            fc9_mcp_write_line(r.as_str())
+        }
+    }
+    return 0
+}

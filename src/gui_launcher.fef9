@@ -1,0 +1,55 @@
+module app::fefcon9000_gui
+
+use std::crypto
+use std::env
+use std::fs
+use std::net
+use std::process
+use std::rand
+use std::sync
+use std::time
+
+include "util.fef9"
+include "hash.fef9"
+include "crypto_ext.fef9"
+include "x25519.fef9"
+include "range_coder.fef9"
+include "rans.fef9"
+include "stream_codec.fef9"
+include "ai_tensors.fef9"
+include "gpu_opencl.fef9"
+include "transforms.fef9"
+include "media_codecs.fef9"
+include "codecs.fef9"
+include "ai_dict.fef9"
+include "compat_zip_gz.fef9"
+include "fec_recovery.fef9"
+include "parallel.fef9"
+include "container.fef9"
+include "selftest.fef9"
+include "gui_assets.fef9"
+include "gui_server.fef9"
+
+pub fn main() -> i32
+    effects [alloc, concurrent, env, ffi, io, mut_global, net, proc, rand, time]
+{
+    let cli = args()
+    let mut port: i32 = 0
+    let mut open_win = true
+    let mut open_file = String::new()
+    for i in 1..cli.len() {
+        let mut a: &str = ""
+        unsafe {
+            let base = ptr_add(cli.data, i * sizeof(String))
+            a = str_slice_from_raw(u64_to_ptr(ptr_read_u64(base, 0)), ptr_read_u64(base, 1) as i64)
+        }
+        if fc9_str_starts_with(a, "--port=") {
+            port = fc9_parse_i64(fc9_str_substr(a, 7, a.len).as_str(), 0) as i32
+        } else if fc9_str_eq(a, "--no-open") {
+            open_win = false
+        } else if a.len > 0 && open_file.len() == 0 {
+            open_file = String::from(a)
+        }
+    }
+    return fc9_run_gui_server_ex(port, open_win, open_file.as_str())
+}

@@ -1,0 +1,84 @@
+================================================================================
+FEFCON9000 v2.5.0 - End User License Agreement (EULA) & MIT License
+================================================================================
+
+Author:        Frank Forrester
+Website:       http://frankforrester.com
+GitHub:        https://github.com/ciphersson
+FEF9 Language: https://github.com/ciphersson/FEF9
+
+--------------------------------------------------------------------------------
+PART I - GENERIC END USER LICENSE AGREEMENT (EULA)
+--------------------------------------------------------------------------------
+
+Please read this End User License Agreement ("Agreement") carefully before
+installing or using FEFCON9000 ("Software"). By installing, copying, or using
+the Software, you agree to the terms of this Agreement and the accompanying
+MIT License in Part II below.
+
+1. GRANT OF LICENSE
+   Subject to the terms of this Agreement and the MIT License, you are granted
+   a non-exclusive, worldwide, royalty-free, perpetual license to install, use,
+   copy, modify, merge, publish, distribute, and sublicense the Software for
+   personal, educational, research, or commercial purposes.
+
+2. EXPERIMENTAL SOFTWARE & "AS IS" DISCLAIMER
+   FEFCON9000 is experimental software developed in the FEF9 programming
+   language. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+   EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, SECURITY, DATA INTEGRITY,
+   OR NONINFRINGEMENT. You assume all risks associated with using the Software,
+   including maintaining independent backups of important data and verifying
+   archive integrity before deleting original files.
+
+3. LIMITATION OF LIABILITY
+   IN NO EVENT SHALL FRANK FORRESTER, THE AUTHORS, OR COPYRIGHT HOLDERS BE
+   LIABLE FOR ANY CLAIM, DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+   CONSEQUENTIAL DAMAGES (INCLUDING LOSS OF DATA, PROFITS, OR BUSINESS
+   INTERRUPTION) ARISING FROM OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR
+   OTHER DEALINGS IN THE SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH
+   DAMAGE.
+
+4. INTELLECTUAL PROPERTY & ATTRIBUTION
+   The original copyright notice and permission notice in Part II must be
+   preserved in all copies or substantial portions of the Software. Links to the
+   author's website (http://frankforrester.com) and GitHub
+   (https://github.com/ciphersson) are provided for reference and attribution.
+   All third-party names and trademarks remain the property of their respective
+   owners.
+
+5. OPEN-SOURCE LICENSE PRECEDENCE
+   If any provision of Part I conflicts with the MIT License in Part II, the
+   MIT License in Part II shall govern and control.
+
+6. TERMINATION
+   This Agreement remains effective until terminated. Your rights under Part I
+   terminate automatically if you fail to comply with the attribution notice
+   requirements; rights granted under the MIT License continue in accordance
+   with Part II.
+
+--------------------------------------------------------------------------------
+PART II - MIT LICENSE
+--------------------------------------------------------------------------------
+
+MIT License
+
+Copyright (c) 2026 Frank Forrester (http://frankforrester.com) - FEFCON9000
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.

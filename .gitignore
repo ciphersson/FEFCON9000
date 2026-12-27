@@ -1,0 +1,27 @@
+# Third-party benchmark corpora downloads (re-fetched by bench/run_corpora_bench.py)
+bench/corpora/
+
+# Python caches
+**/__pycache__/
+*.pyc
+*.pyo
+
+# Old/temporary binaries & swap leftovers
+FEFCON9000_GUI.old*.exe
+FEFCON9000_GUI_new.exe
+installer/output/*v2.5*
+installer/output/*v2.0*
+installer/output/*v1.*
+
+# Intermediate compiler/build artifacts (keep assets/app_res.o for Windows source builds)
+*.ll
+*.o
+*.obj
+*.pdb
+*.tmp
+*.bak
+!assets/app_res.o
+
+# OS junk
+.DS_Store
+Thumbs.db

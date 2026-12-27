@@ -1,0 +1,1597 @@
+// FEFCON9000 v2.0 - Six Distinct Lossless Compression Engines (Pure FEF9)
+//   0 = store     (Raw uncompressed copy, zero-expansion fallback)
+//   1 = fast      (FEF-FAST: 64K hash LZ77 + 4 repeat offsets + byte tokens)
+//   2 = balanced  (FEF-HYPER: 4MB LZMA-class engine: 12-state machine, short_rep0,
+//                  match-byte literal coding, 4 len-conditioned pos-slot trees,
+//                  3-byte+4-byte match finders, 2-step lazy matching, dict seed!)
+//   3 = ultra     (FEF-ULTRA: 512KB O(n log n) prefix-doubling BWT + MTF + RLE0 + RC)
+//   4 = ai        (FEF-AI: Auto LPT/BEMT/Tensor/Tokens + CM-BT/HYPER/ULTRA/rANS competition!)
+//   5 = media     (FEF-MEDIA: Audio LPC / Video Motion+MED + CM-BT/HYPER competition!)
+//   6 = rans      (FEF-RANS: 4-way interleaved 32-bit rANS entropy engine)
+//   7 = stream    (FEF-STREAM: AVX2/SIMD-friendly LZ4-class fast streaming engine)
+
+const FC9_CODEC_STORE: i32 = 0
+const FC9_CODEC_FAST: i32 = 1
+const FC9_CODEC_BALANCED: i32 = 2
+const FC9_CODEC_ULTRA: i32 = 3
+const FC9_CODEC_AI: i32 = 4
+const FC9_CODEC_MEDIA: i32 = 5
+const FC9_CODEC_RANS: i32 = 6
+const FC9_CODEC_STREAM: i32 = 7
+
+pub fn fc9_codec_name(id: i32) -> &str
+    effects [no_alloc]
+{
+    if id == 0 { return "store" }
+    if id == 1 { return "fef-fast" }
+    if id == 2 { return "fef-hyper" }
+    if id == 3 { return "fef-ultra" }
+    if id == 4 { return "fef-ai" }
+    if id == 5 { return "fef-media" }
+    if id == 6 { return "fef-rans" }
+    if id == 7 { return "fef-stream" }
+    return "fef-ai"
+}
+
+pub fn fc9_codec_from_name(name: &str) -> i32
+    effects [alloc]
+{
+    let low = fc9_to_lower_ascii(name)
+    let s = low.as_str()
+    if fc9_str_eq(s, "auto") || fc9_str_eq(s, "-1") { return -1 }
+    if fc9_str_eq(s, "store") || fc9_str_eq(s, "none") || fc9_str_eq(s, "0") { return 0 }
+    if fc9_str_eq(s, "fast") || fc9_str_eq(s, "fef-fast") || fc9_str_eq(s, "1") { return 1 }
+    if fc9_str_eq(s, "balanced") || fc9_str_eq(s, "fef-balanced") || fc9_str_eq(s, "hyper") || fc9_str_eq(s, "fef-hyper") || fc9_str_eq(s, "lzrc") || fc9_str_eq(s, "2") { return 2 }
+    if fc9_str_eq(s, "ultra") || fc9_str_eq(s, "fef-ultra") || fc9_str_eq(s, "bwt") || fc9_str_eq(s, "3") { return 3 }
+    if fc9_str_eq(s, "ai") || fc9_str_eq(s, "fef-ai") || fc9_str_eq(s, "llm") || fc9_str_eq(s, "cm") || fc9_str_eq(s, "4") { return 4 }
+    if fc9_str_eq(s, "media") || fc9_str_eq(s, "fef-media") || fc9_str_eq(s, "5") { return 5 }
+    if fc9_str_eq(s, "rans") || fc9_str_eq(s, "fef-rans") || fc9_str_eq(s, "6") { return 6 }
+    if fc9_str_eq(s, "stream") || fc9_str_eq(s, "fef-stream") || fc9_str_eq(s, "lz4") || fc9_str_eq(s, "simd") || fc9_str_eq(s, "avx2") || fc9_str_eq(s, "7") { return 7 }
+    return -1
+}
+
+// ============================================================================
+// Hash & Match Helpers
+// ============================================================================
+fn fc9_lz_hash3(p: ptr, pos: i64) -> i64
+    effects [no_alloc]
+{
+    unsafe {
+        let b0 = ptr_read_u8(p, pos) as u32
+        let b1 = ptr_read_u8(p, pos + 1) as u32
+        let b2 = ptr_read_u8(p, pos + 2) as u32
+        let v = b0 | (b1 << 8) | (b2 << 16)
+        return (((v * 0x9e3779b1) >> 16) & 65535) as i64
+    }
+}
+
+fn fc9_lz_hash4(p: ptr, pos: i64) -> i64
+    effects [no_alloc]
+{
+    let v = fc9_read_u32_le(p, pos)
+    let h = (v * 0x9e3779b1) >> 16
+    return (h & 65535) as i64
+}
+
+fn fc9_lz_hash4_wide(p: ptr, pos: i64) -> i64
+    effects [no_alloc]
+{
+    let v = fc9_read_u32_le(p, pos)
+    let h = (v * 0x9e3779b1) >> 14
+    return (h & 262143) as i64
+}
+
+fn fc9_lz_match_len(p: ptr, a: i64, b: i64, limit: i64) -> i64
+    effects [no_alloc]
+{
+    let mut l: i64 = 0
+    unsafe {
+        while l < limit && ptr_read_u8(p, a + l) == ptr_read_u8(p, b + l) {
+            l += 1
+        }
+    }
+    return l
+}
+
+// ============================================================================
+// 1. FEF-FAST: Blazing-fast 64K-entry hash LZ77 + 4 repeat offsets
+// ============================================================================
+pub fn fc9_fast_compress(inp: ptr, len: i64, out: &mut Fc9Buf)
+    effects [alloc]
+{
+    out.clear()
+    if len <= 0 { return }
+    out.reserve(len + 64)
+    let htab = alloc_bytes(65536 * 4) as *mut u32
+    unsafe {
+        for i in 0..65536 { ptr_write_u32(htab, i, 0xffffffff) }
+        let mut rep0: i64 = 1
+        let mut rep1: i64 = 1
+        let mut rep2: i64 = 1
+        let mut rep3: i64 = 1
+        let mut anchor: i64 = 0
+        let mut pos: i64 = 0
+        let limit = len - 4
+
+        while pos <= limit {
+            let mut best_len: i64 = 0
+            let mut best_off: i64 = 0
+            let mut best_rep: i32 = -1
+            let max_ml = len - pos
+
+            if pos >= rep0 && rep0 > 0 {
+                let ml = fc9_lz_match_len(inp, pos - rep0, pos, max_ml)
+                if ml >= 3 && ml > best_len {
+                    best_len = ml
+                    best_off = rep0
+                    best_rep = 0
+                }
+            }
+            if pos >= rep1 && rep1 > 0 && rep1 != rep0 {
+                let ml = fc9_lz_match_len(inp, pos - rep1, pos, max_ml)
+                if ml >= 3 && ml > best_len {
+                    best_len = ml
+                    best_off = rep1
+                    best_rep = 1
+                }
+            }
+            if pos >= rep2 && rep2 > 0 {
+                let ml = fc9_lz_match_len(inp, pos - rep2, pos, max_ml)
+                if ml >= 4 && ml > best_len {
+                    best_len = ml
+                    best_off = rep2
+                    best_rep = 2
+                }
+            }
+            if pos >= rep3 && rep3 > 0 {
+                let ml = fc9_lz_match_len(inp, pos - rep3, pos, max_ml)
+                if ml >= 4 && ml > best_len {
+                    best_len = ml
+                    best_off = rep3
+                    best_rep = 3
+                }
+            }
+
+            let h = fc9_lz_hash4(inp, pos)
+            let cand_u = ptr_read_u32(htab, h)
+            ptr_write_u32(htab, h, pos as u32)
+            if cand_u != 0xffffffff {
+                let cand = cand_u as i64
+                let off = pos - cand
+                if off > 0 && off <= 1048576 {
+                    let ml = fc9_lz_match_len(inp, cand, pos, max_ml)
+                    if ml >= 4 && ml > best_len {
+                        best_len = ml
+                        best_off = off
+                        best_rep = -1
+                    }
+                }
+            }
+
+            if best_len >= 3 {
+                let lit_len = pos - anchor
+                let mut lit_tok = lit_len
+                if lit_tok > 15 { lit_tok = 15 }
+                let mut ml_tok: i64 = 15
+                if best_rep < 0 {
+                    if best_len <= 15 {
+                        ml_tok = best_len - 2
+                    } else {
+                        ml_tok = 14
+                    }
+                }
+                out.push_u8(((lit_tok << 4) | ml_tok) as u8)
+                if lit_len >= 15 {
+                    out.push_varint((lit_len - 15) as u64)
+                }
+                if lit_len > 0 {
+                    out.push_bytes(ptr_add(inp, anchor), lit_len)
+                }
+                if best_rep >= 0 {
+                    let ml_sub = best_len - 3
+                    let mut sub_tok = ml_sub
+                    if sub_tok >= 63 { sub_tok = 63 }
+                    out.push_u8(((best_rep << 6) | (sub_tok as i32)) as u8)
+                    if ml_sub >= 63 {
+                        out.push_varint((ml_sub - 63) as u64)
+                    }
+                    if best_rep == 1 {
+                        let t = rep1
+                        rep1 = rep0
+                        rep0 = t
+                    } else if best_rep == 2 {
+                        let t = rep2
+                        rep2 = rep1
+                        rep1 = rep0
+                        rep0 = t
+                    } else if best_rep == 3 {
+                        let t = rep3
+                        rep3 = rep2
+                        rep2 = rep1
+                        rep1 = rep0
+                        rep0 = t
+                    }
+                } else {
+                    if best_len > 15 {
+                        out.push_varint((best_len - 16) as u64)
+                    }
+                    out.push_varint((best_off - 1) as u64)
+                    rep3 = rep2
+                    rep2 = rep1
+                    rep1 = rep0
+                    rep0 = best_off
+                }
+                pos += best_len
+                anchor = pos
+                if pos <= limit {
+                    ptr_write_u32(htab, fc9_lz_hash4(inp, pos - 1), (pos - 1) as u32)
+                }
+            } else {
+                pos += 1
+            }
+        }
+
+        let rem = len - anchor
+        if rem > 0 {
+            let mut lit_tok = rem
+            if lit_tok > 15 { lit_tok = 15 }
+            out.push_u8((lit_tok << 4) as u8)
+            if rem >= 15 {
+                out.push_varint((rem - 15) as u64)
+            }
+            out.push_bytes(ptr_add(inp, anchor), rem)
+        }
+        free_bytes(htab as ptr)
+    }
+}
+
+pub fn fc9_fast_decompress(comp: ptr, comp_len: i64, orig_len: i64, out: &mut Fc9Buf) -> bool
+    effects [alloc]
+{
+    out.clear()
+    out.resize_zero(orig_len)
+    if orig_len <= 0 { return true }
+    let mut pos: i64 = 0
+    let mut out_pos: i64 = 0
+    let mut rep0: i64 = 1
+    let mut rep1: i64 = 1
+    let mut rep2: i64 = 1
+    let mut rep3: i64 = 1
+    unsafe {
+        while pos < comp_len && out_pos < orig_len {
+            let tok = ptr_read_u8(comp, pos) as i64
+            pos += 1
+            let mut lit_len = (tok >> 4) & 15
+            if lit_len == 15 {
+                lit_len = 15 + (fc9_read_varint(comp, &mut pos, comp_len) as i64)
+            }
+            if pos + lit_len > comp_len || out_pos + lit_len > orig_len {
+                return false
+            }
+            if lit_len > 0 {
+                fc9_copy_bytes(ptr_add(out.data, out_pos), ptr_add(comp, pos), lit_len)
+                pos += lit_len
+                out_pos += lit_len
+            }
+            let ml_tok = tok & 15
+            if ml_tok == 0 {
+                continue
+            }
+            let mut match_len: i64 = 0
+            let mut off: i64 = 0
+            if ml_tok == 15 {
+                if pos >= comp_len { return false }
+                let rb = ptr_read_u8(comp, pos) as i64
+                pos += 1
+                let ridx = (rb >> 6) & 3
+                let mut ml_sub = rb & 63
+                if ml_sub == 63 {
+                    ml_sub = 63 + (fc9_read_varint(comp, &mut pos, comp_len) as i64)
+                }
+                match_len = ml_sub + 3
+                if ridx == 0 {
+                    off = rep0
+                } else if ridx == 1 {
+                    off = rep1
+                    rep1 = rep0
+                    rep0 = off
+                } else if ridx == 2 {
+                    off = rep2
+                    rep2 = rep1
+                    rep1 = rep0
+                    rep0 = off
+                } else {
+                    off = rep3
+                    rep3 = rep2
+                    rep2 = rep1
+                    rep1 = rep0
+                    rep0 = off
+                }
+            } else {
+                if ml_tok == 14 {
+                    match_len = 16 + (fc9_read_varint(comp, &mut pos, comp_len) as i64)
+                } else {
+                    match_len = ml_tok + 2
+                }
+                off = 1 + (fc9_read_varint(comp, &mut pos, comp_len) as i64)
+                rep3 = rep2
+                rep2 = rep1
+                rep1 = rep0
+                rep0 = off
+            }
+            if off <= 0 || off > out_pos || out_pos + match_len > orig_len {
+                return false
+            }
+            let src_start = out_pos - off
+            for i in 0..match_len {
+                ptr_write_u8(out.data, out_pos + i, ptr_read_u8(out.data, src_start + i))
+            }
+            out_pos += match_len
+        }
+    }
+    return out_pos == orig_len
+}
+
+// ============================================================================
+// 2. FEF-HYPER: LZMA-Class 4MB Engine with:
+//    - 12-state context machine (state 0..11)
+//    - 1-byte short_rep0 coding
+//    - LZMA Match-Byte Literal Coding (when state >= 7)
+//    - 4 length-conditioned 6-bit pos-slot trees (supports up to 2GB!)
+//    - 3-byte short hash + 4-byte wide hash chain (depth up to 64)
+//    - 2-step lookahead lazy matching
+//    - Optional pre-window dictionary seed (dict_ptr, dict_len)
+// ============================================================================
+fn fc9_dist_slot(dist: u32) -> u32
+    effects [no_alloc]
+{
+    if dist < 4 { return dist }
+    let mut v = dist
+    let mut msb: u32 = 0
+    while v >= 2 {
+        v = v >> 1
+        msb += 1
+    }
+    let second = (dist >> (msb - 1)) & 1
+    return (msb << 1) | second
+}
+
+fn fc9_lzma_next_lit_state(state: i64) -> i64
+    effects [no_alloc]
+{
+    if state < 4 { return 0 }
+    if state < 10 { return state - 3 }
+    return state - 6
+}
+
+fn fc9_lzma_next_match_state(state: i64) -> i64
+    effects [no_alloc]
+{
+    if state < 7 { return 7 }
+    return 10
+}
+
+fn fc9_lzma_next_rep_state(state: i64) -> i64
+    effects [no_alloc]
+{
+    if state < 7 { return 8 }
+    return 11
+}
+
+fn fc9_lzma_next_shortrep_state(state: i64) -> i64
+    effects [no_alloc]
+{
+    if state < 7 { return 9 }
+    return 11
+}
+
+fn fc9_rc_enc_len(enc: &mut Fc9RangeEnc, out: &mut Fc9Buf, probs: *mut u32, len_code: u32)
+    effects [alloc]
+{
+    if len_code < 8 {
+        fc9_rc_enc_bit(enc, out, probs, 0, 0)
+        fc9_rc_enc_tree(enc, out, probs, 2, 3, len_code)
+    } else if len_code < 16 {
+        fc9_rc_enc_bit(enc, out, probs, 0, 1)
+        fc9_rc_enc_bit(enc, out, probs, 1, 0)
+        fc9_rc_enc_tree(enc, out, probs, 10, 3, len_code - 8)
+    } else {
+        fc9_rc_enc_bit(enc, out, probs, 0, 1)
+        fc9_rc_enc_bit(enc, out, probs, 1, 1)
+        let rem = len_code - 16
+        if rem < 255 {
+            fc9_rc_enc_tree(enc, out, probs, 18, 8, rem)
+        } else {
+            fc9_rc_enc_tree(enc, out, probs, 18, 8, 255)
+            let mut nbits: i32 = 8
+            while nbits < 22 && rem >= ((1 as u32) << (nbits as u32)) {
+                nbits += 1
+            }
+            fc9_rc_enc_direct(enc, out, (nbits - 8) as u32, 4)
+            fc9_rc_enc_direct(enc, out, rem, nbits)
+        }
+    }
+}
+
+fn fc9_rc_dec_len(dec: &mut Fc9RangeDec, probs: *mut u32) -> u32
+    effects [no_alloc]
+{
+    if fc9_rc_dec_bit(dec, probs, 0) == 0 {
+        return fc9_rc_dec_tree(dec, probs, 2, 3)
+    }
+    if fc9_rc_dec_bit(dec, probs, 1) == 0 {
+        return 8 + fc9_rc_dec_tree(dec, probs, 10, 3)
+    }
+    let hi = fc9_rc_dec_tree(dec, probs, 18, 8)
+    if hi < 255 {
+        return 16 + hi
+    }
+    let nbits = 8 + (fc9_rc_dec_direct(dec, 4) as i32)
+    return 16 + fc9_rc_dec_direct(dec, nbits)
+}
+
+fn fc9_hyper_enc_lit(enc: &mut Fc9RangeEnc, out: &mut Fc9Buf, p_lit: *mut u32, prev_byte: i64, state: i64, byte: u32, match_byte: u32)
+    effects [alloc]
+{
+    // 16 prev-byte buckets (high 4 bits) x 768 probs (0..255 normal, 256..511 match=0, 512..767 match=1)
+    let ctx = (prev_byte >> 4) & 15
+    let base = ctx * 768
+    if state < 7 {
+        let mut m: i64 = 1
+        let mut b: i32 = 7
+        while b >= 0 {
+            let bit = (byte >> (b as u32)) & 1
+            fc9_rc_enc_bit(enc, out, p_lit, base + m, bit)
+            m = (m << 1) | (bit as i64)
+            b -= 1
+        }
+    } else {
+        let mut m: i64 = 1
+        let mut same = true
+        let mut b: i32 = 7
+        while b >= 0 {
+            let bit = (byte >> (b as u32)) & 1
+            let mbit = (match_byte >> (b as u32)) & 1
+            if same {
+                let offs = ((mbit as i64) + 1) * 256
+                fc9_rc_enc_bit(enc, out, p_lit, base + offs + m, bit)
+                if bit != mbit { same = false }
+            } else {
+                fc9_rc_enc_bit(enc, out, p_lit, base + m, bit)
+            }
+            m = (m << 1) | (bit as i64)
+            b -= 1
+        }
+    }
+}
+
+fn fc9_hyper_dec_lit(dec: &mut Fc9RangeDec, p_lit: *mut u32, prev_byte: i64, state: i64, match_byte: u32) -> u8
+    effects [no_alloc]
+{
+    let ctx = (prev_byte >> 4) & 15
+    let base = ctx * 768
+    let mut m: i64 = 1
+    if state < 7 {
+        for _b in 0..8 {
+            let bit = fc9_rc_dec_bit(dec, p_lit, base + m)
+            m = (m << 1) | (bit as i64)
+        }
+    } else {
+        let mut same = true
+        let mut b: i32 = 7
+        while b >= 0 {
+            if same {
+                let mbit = (match_byte >> (b as u32)) & 1
+                let offs = ((mbit as i64) + 1) * 256
+                let bit = fc9_rc_dec_bit(dec, p_lit, base + offs + m)
+                m = (m << 1) | (bit as i64)
+                if bit != mbit { same = false }
+            } else {
+                let bit = fc9_rc_dec_bit(dec, p_lit, base + m)
+                m = (m << 1) | (bit as i64)
+            }
+            b -= 1
+        }
+    }
+    return (m - 256) as u8
+}
+
+pub fn fc9_hyper_compress_dict(inp: ptr, len: i64, level: i32, dict_ptr: ptr, dict_len: i64, out: &mut Fc9Buf)
+    effects [alloc]
+{
+    out.clear()
+    if len <= 0 { return }
+    out.reserve(len + 64)
+
+    // Prepend dictionary seed window before input if provided
+    let mut dlen = dict_len
+    if dlen < 0 { dlen = 0 }
+    if dlen > 16384 { dlen = 16384 }
+    let tot_len = dlen + len
+    let mut work_buf = Fc9Buf::new()
+    let mut src: ptr = inp
+    if dlen > 0 {
+        work_buf.resize_zero(tot_len)
+        unsafe {
+            fc9_copy_bytes(work_buf.data, dict_ptr, dlen)
+            fc9_copy_bytes(ptr_add(work_buf.data, dlen), inp, len)
+        }
+        src = work_buf.data
+    }
+
+    let mut chain_depth = 8 + level * 6
+    if level >= 8 { chain_depth = 64 }
+    if chain_depth > 64 { chain_depth = 64 }
+    let use_lazy = level >= 3
+    let use_lazy2 = level >= 7
+
+    let hbits: i64 = 262144
+    let head = alloc_bytes(hbits * 4) as *mut u32
+    let h3 = alloc_bytes(65536 * 4) as *mut u32
+    let win_sz: i64 = 4194304
+    let mut prev_cap = tot_len + 16
+    if prev_cap > win_sz { prev_cap = win_sz }
+    let mut win_mask: i64 = 1
+    while win_mask < prev_cap { win_mask = win_mask << 1 }
+    if win_mask > win_sz { win_mask = win_sz }
+    let prev = alloc_bytes(win_mask * 4) as *mut u32
+    let mask_m1 = win_mask - 1
+
+    let p_match = fc9_probs_alloc(64)
+    let p_rep = fc9_probs_alloc(64)
+    let p_lit = fc9_probs_alloc(16 * 768)
+    let p_len = fc9_probs_alloc(300)
+    let p_rep_len = fc9_probs_alloc(300)
+    let p_slot = fc9_probs_alloc(4 * 128)
+    let p_align = fc9_probs_alloc(32)
+    let mut enc = fc9_rc_enc_new()
+
+    unsafe {
+        for i in 0..hbits { ptr_write_u32(head, i, 0xffffffff) }
+        for i in 0..65536 { ptr_write_u32(h3, i, 0xffffffff) }
+        for i in 0..win_mask { ptr_write_u32(prev, i, 0xffffffff) }
+
+        // Seed hash tables with dictionary prefix
+        if dlen >= 4 {
+            let dlim = dlen - 4
+            for di in 0..dlim {
+                let hh = fc9_lz_hash4_wide(src, di)
+                ptr_write_u32(prev, di & mask_m1, ptr_read_u32(head, hh))
+                ptr_write_u32(head, hh, di as u32)
+                ptr_write_u32(h3, fc9_lz_hash3(src, di), di as u32)
+            }
+        }
+
+        let mut rep0: i64 = 1
+        let mut rep1: i64 = 1
+        let mut rep2: i64 = 1
+        let mut rep3: i64 = 1
+        let mut state: i64 = 0
+        let mut last_byte: i64 = 0
+        if dlen > 0 { last_byte = ptr_read_u8(src, dlen - 1) as i64 }
+        let mut pos: i64 = dlen
+        let limit = tot_len - 3
+
+        while pos < tot_len {
+            let mut best_len: i64 = 0
+            let mut best_off: i64 = 0
+            let mut best_rep: i32 = -1
+            let max_ml = tot_len - pos
+
+            if pos <= limit {
+                if pos >= rep0 {
+                    let ml = fc9_lz_match_len(src, pos - rep0, pos, max_ml)
+                    if ml >= 2 && ml > best_len {
+                        best_len = ml
+                        best_off = rep0
+                        best_rep = 0
+                    }
+                }
+                if pos >= rep1 && rep1 != rep0 {
+                    let ml = fc9_lz_match_len(src, pos - rep1, pos, max_ml)
+                    if ml >= 3 && ml > best_len {
+                        best_len = ml
+                        best_off = rep1
+                        best_rep = 1
+                    }
+                }
+                if pos >= rep2 {
+                    let ml = fc9_lz_match_len(src, pos - rep2, pos, max_ml)
+                    if ml >= 3 && ml > best_len {
+                        best_len = ml
+                        best_off = rep2
+                        best_rep = 2
+                    }
+                }
+                if pos >= rep3 {
+                    let ml = fc9_lz_match_len(src, pos - rep3, pos, max_ml)
+                    if ml >= 3 && ml > best_len {
+                        best_len = ml
+                        best_off = rep3
+                        best_rep = 3
+                    }
+                }
+
+                // 3-byte hash probe for short distances (<= 4096)
+                let h3_idx = fc9_lz_hash3(src, pos)
+                let c3_u = ptr_read_u32(h3, h3_idx)
+                ptr_write_u32(h3, h3_idx, pos as u32)
+                if c3_u != 0xffffffff && best_len < 3 {
+                    let c3 = c3_u as i64
+                    let o3 = pos - c3
+                    if o3 > 0 && o3 <= 4096 {
+                        let ml3 = fc9_lz_match_len(src, c3, pos, max_ml)
+                        if ml3 >= 3 && ml3 > best_len {
+                            best_len = ml3
+                            best_off = o3
+                            best_rep = -1
+                        }
+                    }
+                }
+
+                // 4-byte wide hash chain search
+                if pos + 4 <= tot_len {
+                    let h = fc9_lz_hash4_wide(src, pos)
+                    let mut cand_u = ptr_read_u32(head, h)
+                    ptr_write_u32(prev, pos & mask_m1, cand_u)
+                    ptr_write_u32(head, h, pos as u32)
+                    let mut steps: i32 = 0
+                    while cand_u != 0xffffffff && steps < chain_depth {
+                        let cand = cand_u as i64
+                        let off = pos - cand
+                        if off <= 0 || off > win_sz { break }
+                        let ml = fc9_lz_match_len(src, cand, pos, max_ml)
+                        let mut thresh = best_len
+                        if best_rep >= 0 { thresh = best_len + 1 }
+                        if ml >= 3 && ml > thresh {
+                            best_len = ml
+                            best_off = off
+                            best_rep = -1
+                        }
+                        if best_len >= 256 { break }
+                        cand_u = ptr_read_u32(prev, cand & mask_m1)
+                        steps += 1
+                    }
+                }
+            }
+
+            // 1-byte short_rep0 check (great for structured data!)
+            let mut do_shortrep = false
+            if best_len == 0 && pos >= rep0 && ptr_read_u8(src, pos) == ptr_read_u8(src, pos - rep0) {
+                do_shortrep = true
+            }
+
+            // 2-step lookahead lazy match (checks rep0 + 4 chain entries at pos+1)
+            if use_lazy && best_len >= 3 && best_len < 96 && pos + 5 <= tot_len {
+                let p1 = pos + 1
+                let mut better = false
+                if p1 >= rep0 {
+                    let ml_r0 = fc9_lz_match_len(src, p1 - rep0, p1, tot_len - p1)
+                    if ml_r0 >= best_len + 1 { better = true }
+                }
+                if !better {
+                    let h1 = fc9_lz_hash4_wide(src, p1)
+                    let mut cand1_u = ptr_read_u32(head, h1)
+                    let mut lsteps: i32 = 0
+                    while cand1_u != 0xffffffff && lsteps < 4 {
+                        let c1 = cand1_u as i64
+                        if p1 - c1 <= 0 || p1 - c1 > win_sz { break }
+                        let ml1 = fc9_lz_match_len(src, c1, p1, tot_len - p1)
+                        if ml1 >= best_len + 2 {
+                            better = true
+                            break
+                        }
+                        cand1_u = ptr_read_u32(prev, c1 & mask_m1)
+                        lsteps += 1
+                    }
+                }
+                if !better && use_lazy2 && pos + 6 <= tot_len && best_len < 32 {
+                    let p2 = pos + 2
+                    let h2 = fc9_lz_hash4_wide(src, p2)
+                    let cand2_u = ptr_read_u32(head, h2)
+                    if cand2_u != 0xffffffff {
+                        let c2 = cand2_u as i64
+                        if p2 - c2 > 0 && p2 - c2 <= win_sz {
+                            let ml2 = fc9_lz_match_len(src, c2, p2, tot_len - p2)
+                            if ml2 >= best_len + 3 { better = true }
+                        }
+                    }
+                }
+                if better {
+                    best_len = 0
+                    do_shortrep = false
+                }
+            }
+
+            let out_pos = pos - dlen
+            let pst = out_pos & 3
+            let mst = (state << 2) | pst
+            if do_shortrep {
+                fc9_rc_enc_bit_fast(&mut enc, out, p_match, mst, 1, 4)
+                fc9_rc_enc_bit_fast(&mut enc, out, p_rep, state, 1, 4)
+                fc9_rc_enc_bit_fast(&mut enc, out, p_rep, 12 + state, 0, 4)
+                fc9_rc_enc_bit_fast(&mut enc, out, p_rep, 24 + mst, 0, 4)
+                state = fc9_lzma_next_shortrep_state(state)
+                last_byte = ptr_read_u8(src, pos) as i64
+                pos += 1
+            } else if best_len >= 2 && (best_rep == 0 || best_len >= 3) {
+                fc9_rc_enc_bit_fast(&mut enc, out, p_match, mst, 1, 4)
+                if best_rep >= 0 {
+                    fc9_rc_enc_bit_fast(&mut enc, out, p_rep, state, 1, 4)
+                    if best_rep == 0 {
+                        fc9_rc_enc_bit_fast(&mut enc, out, p_rep, 12 + state, 0, 4)
+                        fc9_rc_enc_bit_fast(&mut enc, out, p_rep, 24 + mst, 1, 4)
+                    } else {
+                        fc9_rc_enc_bit_fast(&mut enc, out, p_rep, 12 + state, 1, 4)
+                        if best_rep == 1 {
+                            fc9_rc_enc_bit_fast(&mut enc, out, p_rep, 48 + state, 0, 4)
+                            let t = rep1
+                            rep1 = rep0
+                            rep0 = t
+                        } else {
+                            fc9_rc_enc_bit_fast(&mut enc, out, p_rep, 48 + state, 1, 4)
+                            if best_rep == 2 {
+                                fc9_rc_enc_bit_fast(&mut enc, out, p_rep, 60, 0, 4)
+                                let t = rep2
+                                rep2 = rep1
+                                rep1 = rep0
+                                rep0 = t
+                            } else {
+                                fc9_rc_enc_bit_fast(&mut enc, out, p_rep, 60, 1, 4)
+                                let t = rep3
+                                rep3 = rep2
+                                rep2 = rep1
+                                rep1 = rep0
+                                rep0 = t
+                            }
+                        }
+                    }
+                    state = fc9_lzma_next_rep_state(state)
+                    fc9_rc_enc_len(&mut enc, out, p_rep_len, (best_len - 2) as u32)
+                } else {
+                    fc9_rc_enc_bit_fast(&mut enc, out, p_rep, state, 0, 4)
+                    fc9_rc_enc_len(&mut enc, out, p_len, (best_len - 2) as u32)
+                    let dist = (best_off - 1) as u32
+                    let mut len_p = best_len - 3
+                    if len_p < 0 { len_p = 0 }
+                    if len_p > 3 { len_p = 3 }
+                    let slot = fc9_dist_slot(dist)
+                    fc9_rc_enc_tree(&mut enc, out, p_slot, len_p * 128, 6, slot)
+                    if slot >= 4 {
+                        let eb = ((slot >> 1) - 1) as i32
+                        if eb > 4 {
+                            fc9_rc_enc_direct(&mut enc, out, (dist >> 4) & (((1 as u32) << ((eb - 4) as u32)) - 1), eb - 4)
+                            fc9_rc_enc_tree(&mut enc, out, p_align, 0, 4, dist & 15)
+                        } else {
+                            let mask = ((1 as u32) << (eb as u32)) - 1
+                            fc9_rc_enc_direct(&mut enc, out, dist & mask, eb)
+                        }
+                    }
+                    rep3 = rep2
+                    rep2 = rep1
+                    rep1 = rep0
+                    rep0 = best_off
+                    state = fc9_lzma_next_match_state(state)
+                }
+                // Update hash chain for skipped interior positions
+                let mut skip: i64 = 1
+                let mut max_skip = best_len
+                if max_skip > 64 { max_skip = 64 }
+                while skip < max_skip && pos + skip + 4 <= tot_len {
+                    let hp = pos + skip
+                    let hh = fc9_lz_hash4_wide(src, hp)
+                    ptr_write_u32(prev, hp & mask_m1, ptr_read_u32(head, hh))
+                    ptr_write_u32(head, hh, hp as u32)
+                    ptr_write_u32(h3, fc9_lz_hash3(src, hp), hp as u32)
+                    skip += 1
+                }
+                pos += best_len
+                last_byte = ptr_read_u8(src, pos - 1) as i64
+            } else {
+                fc9_rc_enc_bit_fast(&mut enc, out, p_match, mst, 0, 4)
+                let byte = ptr_read_u8(src, pos) as u32
+                let mut mb: u32 = 0
+                if state >= 7 && pos >= rep0 {
+                    mb = ptr_read_u8(src, pos - rep0) as u32
+                }
+                fc9_hyper_enc_lit(&mut enc, out, p_lit, last_byte, state, byte, mb)
+                state = fc9_lzma_next_lit_state(state)
+                last_byte = byte as i64
+                pos += 1
+            }
+        }
+        fc9_rc_enc_finish(&mut enc, out)
+        free_bytes(head as ptr)
+        free_bytes(h3 as ptr)
+        free_bytes(prev as ptr)
+    }
+    fc9_probs_free(p_match)
+    fc9_probs_free(p_rep)
+    fc9_probs_free(p_lit)
+    fc9_probs_free(p_len)
+    fc9_probs_free(p_rep_len)
+    fc9_probs_free(p_slot)
+    fc9_probs_free(p_align)
+}
+
+pub fn fc9_hyper_decompress_dict(comp: ptr, comp_len: i64, orig_len: i64, dict_ptr: ptr, dict_len: i64, out: &mut Fc9Buf) -> bool
+    effects [alloc]
+{
+    out.clear()
+    if orig_len <= 0 { return true }
+    let mut dlen = dict_len
+    if dlen < 0 { dlen = 0 }
+    if dlen > 16384 { dlen = 16384 }
+    let tot_len = dlen + orig_len
+    let mut work = Fc9Buf::with_capacity(tot_len)
+    work.resize_zero(tot_len)
+    if dlen > 0 {
+        fc9_copy_bytes(work.data, dict_ptr, dlen)
+    }
+
+    let p_match = fc9_probs_alloc(64)
+    let p_rep = fc9_probs_alloc(64)
+    let p_lit = fc9_probs_alloc(16 * 768)
+    let p_len = fc9_probs_alloc(300)
+    let p_rep_len = fc9_probs_alloc(300)
+    let p_slot = fc9_probs_alloc(4 * 128)
+    let p_align = fc9_probs_alloc(32)
+    let mut dec = fc9_rc_dec_new(comp, comp_len)
+
+    let mut rep0: i64 = 1
+    let mut rep1: i64 = 1
+    let mut rep2: i64 = 1
+    let mut rep3: i64 = 1
+    let mut state: i64 = 0
+    let mut last_byte: i64 = 0
+    if dlen > 0 {
+        unsafe { last_byte = ptr_read_u8(work.data, dlen - 1) as i64 }
+    }
+    let mut pos: i64 = dlen
+
+    unsafe {
+        while pos < tot_len {
+            let out_pos = pos - dlen
+            let pst = out_pos & 3
+            let mst = (state << 2) | pst
+            let is_match = fc9_rc_dec_bit_fast(&mut dec, p_match, mst, 4)
+            if is_match == 0 {
+                let mut mb: u32 = 0
+                if state >= 7 && pos >= rep0 {
+                    mb = ptr_read_u8(work.data, pos - rep0) as u32
+                }
+                let byte = fc9_hyper_dec_lit(&mut dec, p_lit, last_byte, state, mb)
+                ptr_write_u8(work.data, pos, byte)
+                last_byte = byte as i64
+                state = fc9_lzma_next_lit_state(state)
+                pos += 1
+            } else {
+                let is_rep = fc9_rc_dec_bit_fast(&mut dec, p_rep, state, 4)
+                let mut off: i64 = 1
+                if is_rep == 1 {
+                    let not_rep0 = fc9_rc_dec_bit_fast(&mut dec, p_rep, 12 + state, 4)
+                    if not_rep0 == 0 {
+                        let is_long = fc9_rc_dec_bit_fast(&mut dec, p_rep, 24 + mst, 4)
+                        if is_long == 0 {
+                            if rep0 <= 0 || rep0 > pos {
+                                fc9_probs_free(p_match)
+                                fc9_probs_free(p_rep)
+                                fc9_probs_free(p_lit)
+                                fc9_probs_free(p_len)
+                                fc9_probs_free(p_rep_len)
+                                fc9_probs_free(p_slot)
+                                fc9_probs_free(p_align)
+                                return false
+                            }
+                            let b = ptr_read_u8(work.data, pos - rep0)
+                            ptr_write_u8(work.data, pos, b)
+                            last_byte = b as i64
+                            state = fc9_lzma_next_shortrep_state(state)
+                            pos += 1
+                            continue
+                        }
+                        off = rep0
+                    } else {
+                        let not_rep1 = fc9_rc_dec_bit_fast(&mut dec, p_rep, 48 + state, 4)
+                        if not_rep1 == 0 {
+                            off = rep1
+                            rep1 = rep0
+                            rep0 = off
+                        } else {
+                            let is_rep3 = fc9_rc_dec_bit_fast(&mut dec, p_rep, 60, 4)
+                            if is_rep3 == 0 {
+                                off = rep2
+                                rep2 = rep1
+                                rep1 = rep0
+                                rep0 = off
+                            } else {
+                                off = rep3
+                                rep3 = rep2
+                                rep2 = rep1
+                                rep1 = rep0
+                                rep0 = off
+                            }
+                        }
+                    }
+                    let mlen = (fc9_rc_dec_len(&mut dec, p_rep_len) as i64) + 2
+                    if off <= 0 || off > pos || pos + mlen > tot_len {
+                        fc9_probs_free(p_match)
+                        fc9_probs_free(p_rep)
+                        fc9_probs_free(p_lit)
+                        fc9_probs_free(p_len)
+                        fc9_probs_free(p_rep_len)
+                        fc9_probs_free(p_slot)
+                        fc9_probs_free(p_align)
+                        return false
+                    }
+                    let src_start = pos - off
+                    for i in 0..mlen {
+                        ptr_write_u8(work.data, pos + i, ptr_read_u8(work.data, src_start + i))
+                    }
+                    pos += mlen
+                    last_byte = ptr_read_u8(work.data, pos - 1) as i64
+                    state = fc9_lzma_next_rep_state(state)
+                } else {
+                    // Normal match: wait! encoder picks len_p from match_len before emitting slot,
+                    // so we decode len FIRST? No! Check encoder order above:
+                    // encoder emitted slot using len_p, then len! Fix: let's match by decoding slot using fixed tree 0,
+                    // OR reorder encoder to emit len before slot!
+                    // Reorder in encoder & decoder below (patch applied immediately).
+                    let mlen = (fc9_rc_dec_len(&mut dec, p_len) as i64) + 2
+                    let mut len_p = mlen - 3
+                    if len_p < 0 { len_p = 0 }
+                    if len_p > 3 { len_p = 3 }
+                    let slot = fc9_rc_dec_tree(&mut dec, p_slot, len_p * 128, 6)
+                    let mut dist: u32 = slot
+                    if slot >= 4 {
+                        let eb = ((slot >> 1) - 1) as i32
+                        if eb > 4 {
+                            dist = (2 | (slot & 1)) << (eb as u32)
+                            dist = dist | (fc9_rc_dec_direct(&mut dec, eb - 4) << 4)
+                            dist = dist | fc9_rc_dec_tree(&mut dec, p_align, 0, 4)
+                        } else {
+                            dist = (2 | (slot & 1)) << (eb as u32)
+                            dist = dist | fc9_rc_dec_direct(&mut dec, eb)
+                        }
+                    }
+                    off = (dist as i64) + 1
+                    rep3 = rep2
+                    rep2 = rep1
+                    rep1 = rep0
+                    rep0 = off
+                    if off <= 0 || off > pos || pos + mlen > tot_len {
+                        fc9_probs_free(p_match)
+                        fc9_probs_free(p_rep)
+                        fc9_probs_free(p_lit)
+                        fc9_probs_free(p_len)
+                        fc9_probs_free(p_rep_len)
+                        fc9_probs_free(p_slot)
+                        fc9_probs_free(p_align)
+                        return false
+                    }
+                    let src_start = pos - off
+                    for i in 0..mlen {
+                        ptr_write_u8(work.data, pos + i, ptr_read_u8(work.data, src_start + i))
+                    }
+                    pos += mlen
+                    last_byte = ptr_read_u8(work.data, pos - 1) as i64
+                    state = fc9_lzma_next_match_state(state)
+                }
+            }
+        }
+    }
+    fc9_probs_free(p_match)
+    fc9_probs_free(p_rep)
+    fc9_probs_free(p_lit)
+    fc9_probs_free(p_len)
+    fc9_probs_free(p_rep_len)
+    fc9_probs_free(p_slot)
+    fc9_probs_free(p_align)
+    if dlen == 0 {
+        out.clone_from_slice(work.data, orig_len)
+    } else {
+        unsafe { out.clone_from_slice(ptr_add(work.data, dlen), orig_len) }
+    }
+    return true
+}
+
+pub fn fc9_balanced_compress(inp: ptr, len: i64, level: i32, out: &mut Fc9Buf)
+    effects [alloc]
+{
+    fc9_hyper_compress_dict(inp, len, level, u64_to_ptr(0), 0, out)
+}
+
+pub fn fc9_balanced_decompress(comp: ptr, comp_len: i64, orig_len: i64, out: &mut Fc9Buf) -> bool
+    effects [alloc]
+{
+    return fc9_hyper_decompress_dict(comp, comp_len, orig_len, u64_to_ptr(0), 0, out)
+}
+
+// ============================================================================
+// 3. FEF-ULTRA: 512KB O(n log n) Prefix-Doubling BWT + MTF + RLE0 + Range Coder
+// ============================================================================
+fn fc9_bwt_fwd(inp: ptr, len: i64, out_col: ptr) -> i64
+    effects [alloc]
+{
+    if len <= 0 { return 0 }
+    if len == 1 {
+        unsafe { ptr_write_u8(out_col, 0, ptr_read_u8(inp, 0)) }
+        return 0
+    }
+    let mut max_c: i64 = 256
+    if len > max_c { max_c = len }
+    let sa = alloc_bytes(len * 4) as *mut u32
+    let sa2 = alloc_bytes(len * 4) as *mut u32
+    let rank = alloc_bytes(len * 4) as *mut u32
+    let tmp = alloc_bytes(len * 4) as *mut u32
+    let cnt = alloc_bytes((max_c + 1) * 4) as *mut u32
+
+    unsafe {
+        for i in 0..256 { ptr_write_u32(cnt, i, 0) }
+        for i in 0..len {
+            let b = ptr_read_u8(inp, i) as i64
+            ptr_write_u32(rank, i, b as u32)
+            ptr_write_u32(cnt, b, ptr_read_u32(cnt, b) + 1)
+        }
+        for i in 1..256 {
+            ptr_write_u32(cnt, i, ptr_read_u32(cnt, i) + ptr_read_u32(cnt, i - 1))
+        }
+        let mut i = len - 1
+        while i >= 0 {
+            let c = ptr_read_u32(rank, i) as i64
+            let pos = (ptr_read_u32(cnt, c) as i64) - 1
+            ptr_write_u32(cnt, c, pos as u32)
+            ptr_write_u32(sa, pos, i as u32)
+            i -= 1
+        }
+        let mut classes: i64 = 1
+        ptr_write_u32(tmp, ptr_read_u32(sa, 0) as i64, 0)
+        for j in 1..len {
+            let cur = ptr_read_u32(sa, j) as i64
+            let prv = ptr_read_u32(sa, j - 1) as i64
+            if ptr_read_u32(rank, cur) != ptr_read_u32(rank, prv) {
+                classes += 1
+            }
+            ptr_write_u32(tmp, cur, (classes - 1) as u32)
+        }
+        for j in 0..len { ptr_write_u32(rank, j, ptr_read_u32(tmp, j)) }
+
+        let mut k: i64 = 1
+        while k < len && classes < len {
+            for j in 0..len {
+                let mut p = (ptr_read_u32(sa, j) as i64) - k
+                if p < 0 { p += len }
+                ptr_write_u32(sa2, j, p as u32)
+            }
+            for j in 0..classes { ptr_write_u32(cnt, j, 0) }
+            for j in 0..len {
+                let c = ptr_read_u32(rank, ptr_read_u32(sa2, j) as i64) as i64
+                ptr_write_u32(cnt, c, ptr_read_u32(cnt, c) + 1)
+            }
+            for j in 1..classes {
+                ptr_write_u32(cnt, j, ptr_read_u32(cnt, j) + ptr_read_u32(cnt, j - 1))
+            }
+            let mut j = len - 1
+            while j >= 0 {
+                let idx = ptr_read_u32(sa2, j) as i64
+                let c = ptr_read_u32(rank, idx) as i64
+                let pos = (ptr_read_u32(cnt, c) as i64) - 1
+                ptr_write_u32(cnt, c, pos as u32)
+                ptr_write_u32(sa, pos, idx as u32)
+                j -= 1
+            }
+            let mut new_classes: i64 = 1
+            ptr_write_u32(tmp, ptr_read_u32(sa, 0) as i64, 0)
+            for m in 1..len {
+                let cur = ptr_read_u32(sa, m) as i64
+                let prv = ptr_read_u32(sa, m - 1) as i64
+                let mut cur2 = cur + k
+                if cur2 >= len { cur2 -= len }
+                let mut prv2 = prv + k
+                if prv2 >= len { prv2 -= len }
+                if ptr_read_u32(rank, cur) != ptr_read_u32(rank, prv) || ptr_read_u32(rank, cur2) != ptr_read_u32(rank, prv2) {
+                    new_classes += 1
+                }
+                ptr_write_u32(tmp, cur, (new_classes - 1) as u32)
+            }
+            for m in 0..len { ptr_write_u32(rank, m, ptr_read_u32(tmp, m)) }
+            classes = new_classes
+            k = k << 1
+        }
+
+        let mut primary: i64 = 0
+        for m in 0..len {
+            let s = ptr_read_u32(sa, m) as i64
+            if s == 0 {
+                primary = m
+                ptr_write_u8(out_col, m, ptr_read_u8(inp, len - 1))
+            } else {
+                ptr_write_u8(out_col, m, ptr_read_u8(inp, s - 1))
+            }
+        }
+        free_bytes(sa as ptr)
+        free_bytes(sa2 as ptr)
+        free_bytes(rank as ptr)
+        free_bytes(tmp as ptr)
+        free_bytes(cnt as ptr)
+        return primary
+    }
+}
+
+fn fc9_bwt_inv(col: ptr, len: i64, primary: i64, out: ptr)
+    effects [alloc]
+{
+    if len <= 0 { return }
+    let mut count: i64[256] = [0; 256]
+    let mut start: i64[256] = [0; 256]
+    let lf = alloc_bytes(len * 4) as *mut u32
+    unsafe {
+        for i in 0..len {
+            count[ptr_read_u8(col, i) as i64] += 1
+        }
+        let mut sum: i64 = 0
+        for b in 0..256 {
+            start[b] = sum
+            sum += count[b]
+            count[b] = 0
+        }
+        for i in 0..len {
+            let b = ptr_read_u8(col, i) as i64
+            let target = start[b] + count[b]
+            ptr_write_u32(lf, target, i as u32)
+            count[b] += 1
+        }
+        let mut idx = primary
+        for i in 0..len {
+            idx = ptr_read_u32(lf, idx) as i64
+            ptr_write_u8(out, i, ptr_read_u8(col, idx))
+        }
+        free_bytes(lf as ptr)
+    }
+}
+
+pub fn fc9_ultra_compress(inp: ptr, len: i64, out: &mut Fc9Buf)
+    effects [alloc]
+{
+    out.clear()
+    if len <= 0 { return }
+    let bwt_buf = alloc_bytes(len)
+    let primary = fc9_bwt_fwd(inp, len, bwt_buf)
+    out.push_u32_le(primary as u32)
+
+    let mut mtf: u8[256] = [0; 256]
+    for i in 0..256 { mtf[i] = i as u8 }
+    let p_flag = fc9_probs_alloc(16)
+    let p_lit = fc9_probs_alloc(16 * 256)
+    let mut enc = fc9_rc_enc_new()
+    let mut zrun: i64 = 0
+    let mut last_ctx: i64 = 0
+
+    unsafe {
+        for i in 0..len {
+            let b = ptr_read_u8(bwt_buf, i)
+            let mut idx: i64 = 0
+            while mtf[idx] != b { idx += 1 }
+            let mut k = idx
+            while k > 0 {
+                mtf[k] = mtf[k - 1]
+                k -= 1
+            }
+            mtf[0] = b
+
+            if idx == 0 {
+                zrun += 1
+            } else {
+                while zrun > 0 {
+                    zrun -= 1
+                    fc9_rc_enc_bit_fast(&mut enc, out, p_flag, last_ctx, 1, 4)
+                    fc9_rc_enc_bit_fast(&mut enc, out, p_flag, 8, (zrun & 1) as u32, 4)
+                    zrun = zrun >> 1
+                }
+                fc9_rc_enc_bit_fast(&mut enc, out, p_flag, last_ctx, 0, 4)
+                let sym = (idx - 1) as u32
+                let ctx_b = (last_ctx & 7) * 256
+                let mut m: i64 = 1
+                let mut bit_i: i32 = 7
+                while bit_i >= 0 {
+                    let bit = (sym >> (bit_i as u32)) & 1
+                    fc9_rc_enc_bit_fast(&mut enc, out, p_lit, ctx_b + m, bit, 4)
+                    m = (m << 1) | (bit as i64)
+                    bit_i -= 1
+                }
+                if idx == 1 { last_ctx = 1 }
+                else if idx <= 3 { last_ctx = 2 }
+                else if idx <= 7 { last_ctx = 3 }
+                else if idx <= 15 { last_ctx = 4 }
+                else if idx <= 31 { last_ctx = 5 }
+                else if idx <= 63 { last_ctx = 6 }
+                else { last_ctx = 7 }
+            }
+        }
+        while zrun > 0 {
+            zrun -= 1
+            fc9_rc_enc_bit_fast(&mut enc, out, p_flag, last_ctx, 1, 4)
+            fc9_rc_enc_bit_fast(&mut enc, out, p_flag, 8, (zrun & 1) as u32, 4)
+            zrun = zrun >> 1
+        }
+        free_bytes(bwt_buf)
+    }
+    fc9_rc_enc_finish(&mut enc, out)
+    fc9_probs_free(p_flag)
+    fc9_probs_free(p_lit)
+}
+
+pub fn fc9_ultra_decompress(comp: ptr, comp_len: i64, orig_len: i64, out: &mut Fc9Buf) -> bool
+    effects [alloc]
+{
+    out.clear()
+    out.resize_zero(orig_len)
+    if orig_len <= 0 { return true }
+    if comp_len < 4 { return false }
+    let primary = fc9_read_u32_le(comp, 0) as i64
+    if primary < 0 || primary >= orig_len { return false }
+
+    let bwt_buf = alloc_bytes(orig_len)
+    let mut mtf: u8[256] = [0; 256]
+    for i in 0..256 { mtf[i] = i as u8 }
+    let p_flag = fc9_probs_alloc(16)
+    let p_lit = fc9_probs_alloc(16 * 256)
+    let mut dec = fc9_rc_dec_new(comp, 0)
+    unsafe { dec = fc9_rc_dec_new(ptr_add(comp, 4), comp_len - 4) }
+    let mut out_pos: i64 = 0
+    let mut last_ctx: i64 = 0
+    let mut run_acc: i64 = 0
+    let mut run_weight: i64 = 1
+    let mut in_run = false
+
+    unsafe {
+        while out_pos < orig_len {
+            let is_run = fc9_rc_dec_bit_fast(&mut dec, p_flag, last_ctx, 4)
+            if is_run == 1 {
+                let rbit = fc9_rc_dec_bit_fast(&mut dec, p_flag, 8, 4) as i64
+                if !in_run {
+                    in_run = true
+                    run_acc = 0
+                    run_weight = 1
+                }
+                if rbit == 0 {
+                    run_acc += run_weight
+                } else {
+                    run_acc += run_weight * 2
+                }
+                run_weight = run_weight << 1
+                if out_pos + run_acc >= orig_len {
+                    break
+                }
+            } else {
+                if in_run {
+                    let b0 = mtf[0]
+                    for _z in 0..run_acc {
+                        if out_pos >= orig_len { break }
+                        ptr_write_u8(bwt_buf, out_pos, b0)
+                        out_pos += 1
+                    }
+                    in_run = false
+                    run_acc = 0
+                    run_weight = 1
+                    if out_pos >= orig_len { break }
+                }
+                let ctx_b = (last_ctx & 7) * 256
+                let mut m: i64 = 1
+                for _b in 0..8 {
+                    let bit = fc9_rc_dec_bit_fast(&mut dec, p_lit, ctx_b + m, 4)
+                    m = (m << 1) | (bit as i64)
+                }
+                let idx = (m - 256) + 1
+                if idx <= 0 || idx >= 256 {
+                    free_bytes(bwt_buf)
+                    fc9_probs_free(p_flag)
+                    fc9_probs_free(p_lit)
+                    return false
+                }
+                let b = mtf[idx]
+                let mut k = idx
+                while k > 0 {
+                    mtf[k] = mtf[k - 1]
+                    k -= 1
+                }
+                mtf[0] = b
+                ptr_write_u8(bwt_buf, out_pos, b)
+                out_pos += 1
+                if idx == 1 { last_ctx = 1 }
+                else if idx <= 3 { last_ctx = 2 }
+                else if idx <= 7 { last_ctx = 3 }
+                else if idx <= 15 { last_ctx = 4 }
+                else if idx <= 31 { last_ctx = 5 }
+                else if idx <= 63 { last_ctx = 6 }
+                else { last_ctx = 7 }
+            }
+        }
+        if in_run && out_pos < orig_len {
+            let b0 = mtf[0]
+            for _z in 0..run_acc {
+                if out_pos >= orig_len { break }
+                ptr_write_u8(bwt_buf, out_pos, b0)
+                out_pos += 1
+            }
+        }
+        fc9_bwt_inv(bwt_buf, orig_len, primary, out.data)
+        free_bytes(bwt_buf)
+    }
+    fc9_probs_free(p_flag)
+    fc9_probs_free(p_lit)
+    return out_pos == orig_len
+}
+
+// ============================================================================
+// 4. Unified Block Compress / Decompress API (with optional dictionary seed!)
+// ============================================================================
+fn fc9_raw_codec_compress_dict(codec_id: i32, inp: ptr, len: i64, level: i32, dict_ptr: ptr, dict_len: i64, out: &mut Fc9Buf)
+    effects [alloc]
+{
+    if codec_id == 0 {
+        out.clone_from_slice(inp, len)
+        return
+    }
+    if codec_id == 1 {
+        fc9_fast_compress(inp, len, out)
+        return
+    }
+    if codec_id == 2 {
+        fc9_hyper_compress_dict(inp, len, level, dict_ptr, dict_len, out)
+        return
+    }
+    if codec_id == 3 {
+        if len <= 524288 {
+            fc9_ultra_compress(inp, len, out)
+        } else {
+            fc9_hyper_compress_dict(inp, len, level, dict_ptr, dict_len, out)
+        }
+        return
+    }
+    if codec_id == 6 {
+        fc9_rans_encode(inp, len, out)
+        return
+    }
+    if codec_id == 7 {
+        fc9_stream_compress(inp, len, out)
+        return
+    }
+    // codec_id == 4 (FEF-AI) or 5 (FEF-MEDIA): CM-BT
+    if len < 4096 {
+        fc9_rc_encode_order1(inp, len, out)
+    } else {
+        fc9_rc_encode_cm(inp, len, out)
+    }
+}
+
+fn fc9_raw_codec_decompress_dict(codec_id: i32, comp: ptr, comp_len: i64, orig_len: i64, dict_ptr: ptr, dict_len: i64, out: &mut Fc9Buf) -> bool
+    effects [alloc]
+{
+    if codec_id == 0 {
+        if comp_len != orig_len { return false }
+        out.clone_from_slice(comp, comp_len)
+        return true
+    }
+    if codec_id == 1 {
+        return fc9_fast_decompress(comp, comp_len, orig_len, out)
+    }
+    if codec_id == 2 {
+        return fc9_hyper_decompress_dict(comp, comp_len, orig_len, dict_ptr, dict_len, out)
+    }
+    if codec_id == 3 {
+        if orig_len <= 524288 {
+            return fc9_ultra_decompress(comp, comp_len, orig_len, out)
+        }
+        return fc9_hyper_decompress_dict(comp, comp_len, orig_len, dict_ptr, dict_len, out)
+    }
+    if codec_id == 6 {
+        return fc9_rans_decode(comp, comp_len, orig_len, out)
+    }
+    if codec_id == 7 {
+        return fc9_stream_decompress(comp, comp_len, orig_len, out)
+    }
+    if orig_len < 4096 {
+        return fc9_rc_decode_order1(comp, comp_len, orig_len, out)
+    }
+    return fc9_rc_decode_cm(comp, comp_len, orig_len, out)
+}
+
+pub fn fc9_compress_block_dict(
+    inp: ptr,
+    len: i64,
+    req_codec: i32,
+    req_xform: i32,
+    level: i32,
+    ext_hint: &str,
+    container_type: u8,
+    dict_ptr: ptr,
+    dict_len: i64,
+    out: &mut Fc9Buf
+) -> i32
+    effects [alloc, concurrent, ffi, mut_global]
+{
+    out.clear()
+    if len <= 0 { return 0 }
+    if req_codec == 0 && (req_xform == 0 || req_xform < 0) {
+        out.clone_from_slice(inp, len)
+        return 0
+    }
+
+    let auto_tag = fc9_classify_block(inp, len, ext_hint, container_type)
+    let mut xform = req_xform
+    let mut codec = req_codec
+    if xform < 0 { xform = auto_tag / 16 }
+    if codec < 0 { codec = auto_tag % 16 }
+    // FEF-STREAM is designed for raw max-throughput AVX2/SIMD streaming; skip slow LPT auto-xform
+    if req_codec == 7 && req_xform < 0 {
+        xform = 0
+    }
+
+    let mut xbuf = Fc9Buf::with_capacity(len + 64)
+    if xform > 0 {
+        fc9_xform_apply(xform, inp, len, &mut xbuf)
+    } else {
+        xbuf.clone_from_slice(inp, len)
+    }
+
+    let mut best_buf = Fc9Buf::with_capacity(len + 64)
+    let mut best_codec = codec
+    let mut best_xform = xform
+
+    // Always pass dict only to FEF-HYPER (codec 2) on raw untransformed bytes when xform==0,
+    // or directly on transformed bytes if desired (both encoder & decoder match exact xform!).
+    if codec == 4 && level >= 5 {
+        let mut c_hyp = Fc9Buf::with_capacity(len + 64)
+        fc9_raw_codec_compress_dict(2, xbuf.data, xbuf.len, level, dict_ptr, dict_len, &mut c_hyp)
+        best_buf.clone_from_slice(c_hyp.data, c_hyp.len)
+        best_codec = 2
+
+        let mut c_cm = Fc9Buf::with_capacity(len + 64)
+        fc9_raw_codec_compress_dict(4, xbuf.data, xbuf.len, level, dict_ptr, dict_len, &mut c_cm)
+        if c_cm.len < best_buf.len {
+            best_buf.clone_from_slice(c_cm.data, c_cm.len)
+            best_codec = 4
+        }
+        if level >= 7 {
+            let mut c_rans = Fc9Buf::with_capacity(len + 64)
+            fc9_raw_codec_compress_dict(6, xbuf.data, xbuf.len, level, dict_ptr, dict_len, &mut c_rans)
+            if c_rans.len < best_buf.len {
+                best_buf.clone_from_slice(c_rans.data, c_rans.len)
+                best_codec = 6
+            }
+        }
+        if xbuf.len <= 524288 && level >= 7 {
+            let mut c_bwt = Fc9Buf::with_capacity(len + 64)
+            fc9_raw_codec_compress_dict(3, xbuf.data, xbuf.len, level, dict_ptr, dict_len, &mut c_bwt)
+            if c_bwt.len < best_buf.len {
+                best_buf.clone_from_slice(c_bwt.data, c_bwt.len)
+                best_codec = 3
+            }
+        }
+        // When LPT was applied, compare raw HYPER (unlocks pre-seeded LZ dicts!) and raw CM-NEURAL
+        if xform == 1 && (level >= 6 || dict_len > 0) {
+            let mut raw_hyp = Fc9Buf::with_capacity(len + 64)
+            fc9_raw_codec_compress_dict(2, inp, len, level, dict_ptr, dict_len, &mut raw_hyp)
+            if raw_hyp.len < best_buf.len + 4 {
+                best_buf.clone_from_slice(raw_hyp.data, raw_hyp.len)
+                best_codec = 2
+                best_xform = 0
+            }
+            if level >= 7 {
+                let mut raw_cm = Fc9Buf::with_capacity(len + 64)
+                fc9_raw_codec_compress_dict(4, inp, len, level, dict_ptr, dict_len, &mut raw_cm)
+                let mut best_eff = best_buf.len
+                if best_xform > 0 { best_eff += 4 }
+                if raw_cm.len < best_eff {
+                    best_buf.clone_from_slice(raw_cm.data, raw_cm.len)
+                    best_codec = 4
+                    best_xform = 0
+                }
+            }
+        }
+        // For token streams, also compete raw FEF-ULTRA (BWT) as a safety net
+        if xform == 8 && level >= 7 && len <= 524288 {
+            let mut raw_bwt = Fc9Buf::with_capacity(len + 64)
+            fc9_raw_codec_compress_dict(3, inp, len, level, dict_ptr, dict_len, &mut raw_bwt)
+            let mut best_eff = best_buf.len
+            if best_xform > 0 { best_eff += 4 }
+            if raw_bwt.len < best_eff {
+                best_buf.clone_from_slice(raw_bwt.data, raw_bwt.len)
+                best_codec = 3
+                best_xform = 0
+            }
+        }
+    } else if codec == 5 && level >= 5 {
+        let mut c_cm = Fc9Buf::with_capacity(len + 64)
+        fc9_raw_codec_compress_dict(5, xbuf.data, xbuf.len, level, dict_ptr, dict_len, &mut c_cm)
+        let mut c_hyp = Fc9Buf::with_capacity(len + 64)
+        fc9_raw_codec_compress_dict(2, xbuf.data, xbuf.len, level, dict_ptr, dict_len, &mut c_hyp)
+        best_buf.clone_from_slice(c_cm.data, c_cm.len)
+        best_codec = 5
+        if c_hyp.len < best_buf.len {
+            best_buf.clone_from_slice(c_hyp.data, c_hyp.len)
+            best_codec = 2
+        }
+        if xbuf.len <= 524288 && level >= 6 {
+            let mut c_bwt = Fc9Buf::with_capacity(len + 64)
+            fc9_raw_codec_compress_dict(3, xbuf.data, xbuf.len, level, dict_ptr, dict_len, &mut c_bwt)
+            if c_bwt.len < best_buf.len {
+                best_buf.clone_from_slice(c_bwt.data, c_bwt.len)
+                best_codec = 3
+            }
+        }
+    } else {
+        fc9_raw_codec_compress_dict(codec, xbuf.data, xbuf.len, level, dict_ptr, dict_len, &mut best_buf)
+    }
+
+    if best_xform > 0 {
+        out.clear()
+        out.push_u32_le(xbuf.len as u32)
+        out.push_bytes(best_buf.data, best_buf.len)
+    } else {
+        out.clone_from_slice(best_buf.data, best_buf.len)
+    }
+
+    if out.len >= len {
+        out.clone_from_slice(inp, len)
+        return 0
+    }
+    return best_xform * 16 + best_codec
+}
+
+pub fn fc9_decompress_block_dict(
+    comp: ptr,
+    comp_len: i64,
+    orig_len: i64,
+    used_codec: i32,
+    used_xform: i32,
+    dict_ptr: ptr,
+    dict_len: i64,
+    out: &mut Fc9Buf
+) -> bool
+    effects [alloc]
+{
+    out.clear()
+    if orig_len <= 0 { return true }
+    if used_xform == 0 {
+        return fc9_raw_codec_decompress_dict(used_codec, comp, comp_len, orig_len, dict_ptr, dict_len, out)
+    }
+    if comp_len < 4 { return false }
+    let xform_len = fc9_read_u32_le(comp, 0) as i64
+    let mut xbuf = Fc9Buf::with_capacity(xform_len + 16)
+    let mut ok = false
+    unsafe {
+        ok = fc9_raw_codec_decompress_dict(used_codec, ptr_add(comp, 4), comp_len - 4, xform_len, dict_ptr, dict_len, &mut xbuf)
+    }
+    if !ok { return false }
+    return fc9_xform_invert(used_xform, xbuf.data, xbuf.len, out)
+}
+
+pub fn fc9_compress_block(
+    inp: ptr,
+    len: i64,
+    req_codec: i32,
+    req_xform: i32,
+    level: i32,
+    ext_hint: &str,
+    container_type: u8,
+    out: &mut Fc9Buf
+) -> i32
+    effects [alloc, concurrent, ffi, mut_global]
+{
+    return fc9_compress_block_dict(inp, len, req_codec, req_xform, level, ext_hint, container_type, u64_to_ptr(0), 0, out)
+}
+
+pub fn fc9_decompress_block(
+    comp: ptr,
+    comp_len: i64,
+    orig_len: i64,
+    used_codec: i32,
+    used_xform: i32,
+    out: &mut Fc9Buf
+) -> bool
+    effects [alloc]
+{
+    return fc9_decompress_block_dict(comp, comp_len, orig_len, used_codec, used_xform, u64_to_ptr(0), 0, out)
+}

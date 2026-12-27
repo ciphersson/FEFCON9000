@@ -1,0 +1,1277 @@
+// FEFCON9000 - Lossless Reversible Domain-Specific Transforms
+// Every transform is 100% bijective (bit-for-bit exact inverse on ALL inputs).
+// Transform IDs:
+//   0 = none
+//   1 = lpt (LLM Semantic Phrase, JSON, Code & Chat-Template Dictionary Transform)
+//   2 = bemt32 (FP32 Tensor Bitplane Exponent-Sign-Mantissa Transpose + Delta)
+//   3 = bemt16 (FP16 / BF16 Tensor Bitplane Transpose + Delta)
+//   4 = audio_ms_lpc (WAV/PCM16 Reversible L-R Decorrelation + 2nd-Order LPC + Byte-Split)
+//   5 = video_paeth (BMP/PPM/RGB24 Reversible SubGreen + Planar + Temporal Delta + 2D Paeth)
+//   6 = bcj (x86 E8/E9 relative CALL/JMP filter)
+
+const FC9_XFORM_NONE: i32 = 0
+const FC9_XFORM_LPT: i32 = 1
+const FC9_XFORM_BEMT32: i32 = 2
+const FC9_XFORM_BEMT16: i32 = 3
+const FC9_XFORM_AUDIO_MS_LPC: i32 = 4
+const FC9_XFORM_VIDEO_PAETH: i32 = 5
+const FC9_XFORM_BCJ: i32 = 6
+
+pub fn fc9_xform_name(id: i32) -> &str
+    effects [no_alloc]
+{
+    if id == 0 { return "none" }
+    if id == 1 { return "lpt" }
+    if id == 2 { return "bemt32" }
+    if id == 3 { return "bemt16" }
+    if id == 4 { return "audio-ms-lpc" }
+    if id == 5 { return "video-paeth" }
+    if id == 6 { return "bcj-x86" }
+    if id == 7 { return "ai-tensor" }
+    if id == 8 { return "tokens-bigram" }
+    if id == 9 { return "ai-quant" }
+    return "none"
+}
+
+pub fn fc9_xform_from_name(name: &str) -> i32
+    effects [alloc]
+{
+    let low = fc9_to_lower_ascii(name)
+    let s = low.as_str()
+    if fc9_str_eq(s, "auto") || fc9_str_eq(s, "-1") { return -1 }
+    if fc9_str_eq(s, "none") || fc9_str_eq(s, "0") { return 0 }
+    if fc9_str_eq(s, "lpt") || fc9_str_eq(s, "llm") || fc9_str_eq(s, "1") { return 1 }
+    if fc9_str_eq(s, "bemt32") || fc9_str_eq(s, "fp32") || fc9_str_eq(s, "2") { return 2 }
+    if fc9_str_eq(s, "bemt16") || fc9_str_eq(s, "fp16") || fc9_str_eq(s, "bf16") || fc9_str_eq(s, "3") { return 3 }
+    if fc9_str_eq(s, "audio") || fc9_str_eq(s, "audio-ms-lpc") || fc9_str_eq(s, "lpc") || fc9_str_eq(s, "4") { return 4 }
+    if fc9_str_eq(s, "video") || fc9_str_eq(s, "video-paeth") || fc9_str_eq(s, "paeth") || fc9_str_eq(s, "5") { return 5 }
+    if fc9_str_eq(s, "bcj") || fc9_str_eq(s, "bcj-x86") || fc9_str_eq(s, "6") { return 6 }
+    if fc9_str_eq(s, "ai-tensor") || fc9_str_eq(s, "safetensors") || fc9_str_eq(s, "npy") || fc9_str_eq(s, "gguf") || fc9_str_eq(s, "7") { return 7 }
+    if fc9_str_eq(s, "tokens") || fc9_str_eq(s, "tokens-bigram") || fc9_str_eq(s, "tok") || fc9_str_eq(s, "8") { return 8 }
+    if fc9_str_eq(s, "quant") || fc9_str_eq(s, "ai-quant") || fc9_str_eq(s, "q8") || fc9_str_eq(s, "q4") || fc9_str_eq(s, "q8_0") || fc9_str_eq(s, "q4_0") || fc9_str_eq(s, "9") { return 9 }
+    return -1
+}
+
+// ============================================================================
+// 1. LPT: LLM Semantic Phrase & Code/JSON Dictionary Transform (128 phrases)
+// Format: [esc_byte] followed by stream where:
+//   [esc_byte, 0]       -> literal esc_byte
+//   [esc_byte, 1..128]  -> static phrase index (id - 1)
+// ============================================================================
+fn fc9_lpt_phrase(id: i32) -> &str
+    effects [no_alloc]
+{
+    if id == 0 { return "\"role\": \"assistant\"" }
+    if id == 1 { return "\"role\": \"user\"" }
+    if id == 2 { return "\"role\": \"system\"" }
+    if id == 3 { return "\"content\": \"" }
+    if id == 4 { return "\"messages\": [" }
+    if id == 5 { return "\"temperature\":" }
+    if id == 6 { return "\"tool_calls\":" }
+    if id == 7 { return "\"function\":{" }
+    if id == 8 { return "\"arguments\":" }
+    if id == 9 { return "\"description\": \"" }
+    if id == 10 { return "\"properties\": {" }
+    if id == 11 { return "\"parameters\": {" }
+    if id == 12 { return "\"type\": \"string\"" }
+    if id == 13 { return "\"type\": \"object\"" }
+    if id == 14 { return "\"required\": [" }
+    if id == 15 { return "effects [no_alloc]" }
+    if id == 16 { return "effects [alloc]" }
+    if id == 17 { return "effects [alloc, io]" }
+    if id == 18 { return "ptr_read_u8(" }
+    if id == 19 { return "ptr_write_u8(" }
+    if id == 20 { return "String::from(" }
+    if id == 21 { return "        " }
+    if id == 22 { return "    " }
+    if id == 23 { return "assistant" }
+    if id == 24 { return "function " }
+    if id == 25 { return "function(" }
+    if id == 26 { return "https://" }
+    if id == 27 { return "http://" }
+    if id == 28 { return "pub fn " }
+    if id == 29 { return "return " }
+    if id == 30 { return "struct " }
+    if id == 31 { return "let mut " }
+    if id == 32 { return "unsafe {" }
+    if id == 33 { return "content" }
+    if id == 34 { return "system" }
+    if id == 35 { return "tokens" }
+    if id == 36 { return "model" }
+    if id == 37 { return "string" }
+    if id == 38 { return "number" }
+    if id == 39 { return "boolean" }
+    if id == 40 { return "object" }
+    if id == 41 { return "array" }
+    if id == 42 { return "value" }
+    if id == 43 { return "index" }
+    if id == 44 { return "length" }
+    if id == 45 { return "result" }
+    if id == 46 { return "status" }
+    if id == 47 { return "output" }
+    if id == 48 { return "input" }
+    if id == 49 { return "error" }
+    if id == 50 { return "false" }
+    if id == 51 { return "true" }
+    if id == 52 { return "null" }
+    if id == 53 { return " the " }
+    if id == 54 { return " and " }
+    if id == 55 { return " that " }
+    if id == 56 { return " with " }
+    if id == 57 { return " for " }
+    if id == 58 { return " from " }
+    if id == 59 { return " this " }
+    if id == 60 { return " into " }
+    if id == 61 { return " which " }
+    if id == 62 { return " have " }
+    if id == 63 { return " will " }
+    if id == 64 { return " would " }
+    if id == 65 { return " should " }
+    if id == 66 { return " could " }
+    if id == 67 { return " about " }
+    if id == 68 { return " using " }
+    if id == 69 { return " their " }
+    if id == 70 { return " there " }
+    if id == 71 { return " where " }
+    if id == 72 { return " when " }
+    if id == 73 { return " more " }
+    if id == 74 { return " than " }
+    if id == 75 { return " also " }
+    if id == 76 { return " only " }
+    if id == 77 { return " other " }
+    if id == 78 { return " because " }
+    if id == 79 { return " between " }
+    if id == 80 { return " through " }
+    if id == 81 { return " compression" }
+    if id == 82 { return " algorithm" }
+    if id == 83 { return " language" }
+    if id == 84 { return " context" }
+    if id == 85 { return " memory" }
+    if id == 86 { return " performance" }
+    if id == 87 { return "ation" }
+    if id == 88 { return "ement" }
+    if id == 89 { return "ment" }
+    if id == 90 { return "ness" }
+    if id == 91 { return "tion" }
+    if id == 92 { return "sion" }
+    if id == 93 { return "able" }
+    if id == 94 { return "ible" }
+    if id == 95 { return "ing " }
+    if id == 96 { return "ed " }
+    if id == 97 { return "er " }
+    if id == 98 { return "ly " }
+    if id == 99 { return "al " }
+    if id == 100 { return "\": \"" }
+    if id == 101 { return "\": " }
+    if id == 102 { return "\", \"" }
+    if id == 103 { return "\",\n" }
+    if id == 104 { return "},\n" }
+    if id == 105 { return "]\n" }
+    if id == 106 { return "\r\n" }
+    if id == 107 { return " -> " }
+    if id == 108 { return " => " }
+    if id == 109 { return " == " }
+    if id == 110 { return " != " }
+    if id == 111 { return " <= " }
+    if id == 112 { return " >= " }
+    if id == 113 { return " += " }
+    if id == 114 { return "if " }
+    if id == 115 { return "else " }
+    if id == 116 { return "while " }
+    if id == 117 { return "for " }
+    if id == 118 { return "match " }
+    if id == 119 { return "const " }
+    if id == 120 { return "class " }
+    if id == 121 { return "import " }
+    if id == 122 { return "export " }
+    if id == 123 { return "def " }
+    if id == 124 { return "self." }
+    if id == 125 { return "i64" }
+    if id == 126 { return "u8" }
+    if id == 127 { return "user" }
+    return ""
+}
+
+pub fn fc9_xform_lpt_fwd(inp: ptr, len: i64, out: &mut Fc9Buf)
+    effects [alloc]
+{
+    out.clear()
+    out.reserve(len + 16)
+    // Choose least frequent byte as escape sentinel
+    let mut freq: i64[256] = [0; 256]
+    unsafe {
+        for i in 0..len {
+            freq[ptr_read_u8(inp, i) as i64] += 1
+        }
+    }
+    let mut esc: i64 = 0
+    let mut min_f = freq[0]
+    for b in 1..256 {
+        if freq[b] < min_f {
+            min_f = freq[b]
+            esc = b
+        }
+    }
+    let esc_u8 = esc as u8
+    out.push_u8(esc_u8)
+
+    // Pre-cache phrase pointers/lengths on stack for fast scanning
+    let mut i: i64 = 0
+    unsafe {
+        while i < len {
+            let cur = ptr_read_u8(inp, i)
+            let mut matched_id: i32 = -1
+            let mut matched_len: i64 = 0
+            // Quick first-byte filter: only scan phrases if cur can start a phrase
+            if cur == 34 || cur == 32 || cur == 101 || cur == 112 || cur == 83 || cur == 97 || cur == 102 || cur == 104 || cur == 114 || cur == 115 || cur == 108 || cur == 117 || cur == 99 || cur == 116 || cur == 109 || cur == 110 || cur == 98 || cur == 111 || cur == 105 || cur == 118 || cur == 125 || cur == 93 || cur == 13 || cur == 119 || cur == 100 {
+                let rem = len - i
+                for pid in 0..128 {
+                    let ph: &str = fc9_lpt_phrase(pid as i32)
+                    let pl = ph.len
+                    if pl >= 3 && pl <= rem && pl > matched_len {
+                        if ptr_read_u8(ph.ptr, 0) == cur {
+                            let mut ok = true
+                            let mut k: i64 = 1
+                            while k < pl {
+                                if ptr_read_u8(inp, i + k) != ptr_read_u8(ph.ptr, k) {
+                                    ok = false
+                                    break
+                                }
+                                k += 1
+                            }
+                            if ok {
+                                matched_id = pid as i32
+                                matched_len = pl
+                            }
+                        }
+                    }
+                }
+            }
+            if matched_id >= 0 {
+                out.push_u8(esc_u8)
+                out.push_u8((matched_id + 1) as u8)
+                i += matched_len
+            } else if cur == esc_u8 {
+                out.push_u8(esc_u8)
+                out.push_u8(0)
+                i += 1
+            } else {
+                out.push_u8(cur)
+                i += 1
+            }
+        }
+    }
+}
+
+pub fn fc9_xform_lpt_inv(inp: ptr, len: i64, out: &mut Fc9Buf) -> bool
+    effects [alloc]
+{
+    out.clear()
+    if len <= 0 { return true }
+    out.reserve(len * 2)
+    unsafe {
+        let esc = ptr_read_u8(inp, 0)
+        let mut i: i64 = 1
+        while i < len {
+            let b = ptr_read_u8(inp, i)
+            if b == esc {
+                if i + 1 >= len { return false }
+                let code = ptr_read_u8(inp, i + 1) as i32
+                i += 2
+                if code == 0 {
+                    out.push_u8(esc)
+                } else if code >= 1 && code <= 128 {
+                    let ph: &str = fc9_lpt_phrase(code - 1)
+                    out.push_bytes(ph.ptr, ph.len)
+                } else {
+                    return false
+                }
+            } else {
+                out.push_u8(b)
+                i += 1
+            }
+        }
+    }
+    return true
+}
+
+// ============================================================================
+// 2. BEMT32 v2: Rotate-Left-1 Exponent-Aligned FP32 Bitplane Transpose + Delta
+//    rotl32(v, 1) puts ALL 8 IEEE-754 exponent bits in plane 0 (unifying + and -!)
+// ============================================================================
+pub fn fc9_xform_bemt32_fwd(inp: ptr, len: i64, out: &mut Fc9Buf)
+    effects [alloc, concurrent, ffi, mut_global]
+{
+    let count = len / 4
+    let rem = len - count * 4
+    // Attempt fused single-pass OpenCL GPU acceleration (rotl1 + BEMT32 + in-VRAM delta)
+    if len >= 262144 && fc9_gpu_bemt32_delta_fwd(inp, len, out) {
+        return
+    }
+    out.clear()
+    out.resize_zero(len)
+    let p0: i64 = 0
+    let p1: i64 = count
+    let p2: i64 = count * 2
+    let p3: i64 = count * 3
+    let mut prev0: i32 = 0
+    unsafe {
+        for i in 0..count {
+            let base = i * 4
+            let raw = fc9_read_u32_le(inp, base)
+            let v = (raw << 1) | (raw >> 31)
+            let b3 = ((v >> 24) & 255) as i32
+            let d0 = ((b3 - prev0) & 255) as u8
+            prev0 = b3
+            ptr_write_u8(out.data, p0 + i, d0)
+            ptr_write_u8(out.data, p1 + i, ((v >> 16) & 255) as u8)
+            ptr_write_u8(out.data, p2 + i, ((v >> 8) & 255) as u8)
+            ptr_write_u8(out.data, p3 + i, (v & 255) as u8)
+        }
+        for i in 0..rem {
+            ptr_write_u8(out.data, count * 4 + i, ptr_read_u8(inp, count * 4 + i))
+        }
+    }
+}
+
+pub fn fc9_xform_bemt32_inv(inp: ptr, len: i64, out: &mut Fc9Buf) -> bool
+    effects [alloc]
+{
+    out.clear()
+    out.resize_zero(len)
+    let count = len / 4
+    let rem = len - count * 4
+    let p0: i64 = 0
+    let p1: i64 = count
+    let p2: i64 = count * 2
+    let p3: i64 = count * 3
+    let mut prev0: i32 = 0
+    unsafe {
+        for i in 0..count {
+            let base = i * 4
+            let d0 = ptr_read_u8(inp, p0 + i) as i32
+            let b3 = (prev0 + d0) & 255
+            prev0 = b3
+            let b2 = ptr_read_u8(inp, p1 + i) as u32
+            let b1 = ptr_read_u8(inp, p2 + i) as u32
+            let b0 = ptr_read_u8(inp, p3 + i) as u32
+            let v = ((b3 as u32) << 24) | (b2 << 16) | (b1 << 8) | b0
+            let raw = (v >> 1) | (v << 31)
+            fc9_write_u32_le(out.data, base, raw)
+        }
+        for i in 0..rem {
+            ptr_write_u8(out.data, count * 4 + i, ptr_read_u8(inp, count * 4 + i))
+        }
+    }
+    return true
+}
+
+// ============================================================================
+// 3. BEMT16 v2: Rotate-Left-1 Exponent-Aligned FP16/BF16 Transpose + Delta
+//    rotl16(v, 1) puts ALL 8 BF16 exponent bits (or all 5 FP16 exp bits) in plane 0!
+// ============================================================================
+pub fn fc9_xform_bemt16_fwd(inp: ptr, len: i64, out: &mut Fc9Buf)
+    effects [alloc, concurrent, ffi, mut_global]
+{
+    let count = len / 2
+    let rem = len - count * 2
+    if len >= 262144 && fc9_gpu_bemt16_fwd(inp, len, out) {
+        let mut prev0: i32 = 0
+        unsafe {
+            for i in 0..count {
+                let hi = ptr_read_u8(out.data, i) as i32
+                let d0 = ((hi - prev0) & 255) as u8
+                prev0 = hi
+                ptr_write_u8(out.data, i, d0)
+            }
+        }
+        return
+    }
+    out.clear()
+    out.resize_zero(len)
+    let mut prev0: i32 = 0
+    unsafe {
+        for i in 0..count {
+            let base = i * 2
+            let raw = fc9_read_u16_le(inp, base) as u32
+            let v = ((raw << 1) | (raw >> 15)) & 0xffff
+            let hi = ((v >> 8) & 255) as i32
+            let d0 = ((hi - prev0) & 255) as u8
+            prev0 = hi
+            ptr_write_u8(out.data, i, d0)
+            ptr_write_u8(out.data, count + i, (v & 255) as u8)
+        }
+        if rem > 0 {
+            ptr_write_u8(out.data, count * 2, ptr_read_u8(inp, count * 2))
+        }
+    }
+}
+
+pub fn fc9_xform_bemt16_inv(inp: ptr, len: i64, out: &mut Fc9Buf) -> bool
+    effects [alloc]
+{
+    out.clear()
+    out.resize_zero(len)
+    let count = len / 2
+    let rem = len - count * 2
+    let mut prev0: i32 = 0
+    unsafe {
+        for i in 0..count {
+            let base = i * 2
+            let d0 = ptr_read_u8(inp, i) as i32
+            let hi = (prev0 + d0) & 255
+            prev0 = hi
+            let lo = ptr_read_u8(inp, count + i) as u32
+            let v = (((hi as u32) << 8) | lo) & 0xffff
+            let raw = ((v >> 1) | (v << 15)) & 0xffff
+            fc9_write_u16_le(out.data, base, raw as u16)
+        }
+        if rem > 0 {
+            ptr_write_u8(out.data, count * 2, ptr_read_u8(inp, count * 2))
+        }
+    }
+    return true
+}
+
+// ============================================================================
+// 4. AUDIO_MS_LPC: Reversible WAV/PCM16 L-R Decorrelation + 2nd-Order LPC
+// Header (16 bytes): [magic "FCAM" u32][hdr_len u32][channels u16][bits u16][frames u32]
+// Uses bijective mod-65536 arithmetic -> 100% lossless even at full -32768/+32767!
+// ============================================================================
+fn fc9_zigzag_enc16(v: i32) -> u16
+    effects [no_alloc]
+{
+    let mut s = v & 0xffff
+    if s >= 32768 { s = s - 65536 }
+    if s >= 0 {
+        return ((s << 1) & 0xffff) as u16
+    }
+    return ((((0 - s) << 1) - 1) & 0xffff) as u16
+}
+
+fn fc9_zigzag_dec16(u: u16) -> i32
+    effects [no_alloc]
+{
+    let v = u as i32
+    if (v & 1) == 0 {
+        return v >> 1
+    }
+    return 0 - ((v + 1) >> 1)
+}
+
+fn fc9_detect_wav(data: ptr, len: i64, out_hdr: &mut i64, out_ch: &mut i32, out_bits: &mut i32) -> bool
+    effects [no_alloc]
+{
+    if len < 44 { return false }
+    unsafe {
+        if ptr_read_u8(data, 0) != 82 || ptr_read_u8(data, 1) != 73 || ptr_read_u8(data, 2) != 70 || ptr_read_u8(data, 3) != 70 {
+            return false
+        }
+        if ptr_read_u8(data, 8) != 87 || ptr_read_u8(data, 9) != 65 || ptr_read_u8(data, 10) != 86 || ptr_read_u8(data, 11) != 69 {
+            return false
+        }
+        let mut pos: i64 = 12
+        let mut ch: i32 = 2
+        let mut bits: i32 = 16
+        while pos + 8 <= len {
+            let c0 = ptr_read_u8(data, pos)
+            let c1 = ptr_read_u8(data, pos + 1)
+            let c2 = ptr_read_u8(data, pos + 2)
+            let c3 = ptr_read_u8(data, pos + 3)
+            let csize = fc9_read_u32_le(data, pos + 4) as i64
+            if c0 == 102 && c1 == 109 && c2 == 116 && c3 == 32 && pos + 24 <= len {
+                let fmt = fc9_read_u16_le(data, pos + 8) as i32
+                ch = fc9_read_u16_le(data, pos + 10) as i32
+                bits = fc9_read_u16_le(data, pos + 22) as i32
+                if fmt != 1 { return false }
+            }
+            if c0 == 100 && c1 == 97 && c2 == 116 && c3 == 97 {
+                *out_hdr = pos + 8
+                *out_ch = ch
+                *out_bits = bits
+                return (bits == 16 && (ch == 1 || ch == 2))
+            }
+            let step = csize + (csize & 1)
+            if step < 0 { return false }
+            pos = pos + 8 + step
+        }
+    }
+    return false
+}
+
+pub fn fc9_xform_audio_fwd(inp: ptr, len: i64, out: &mut Fc9Buf)
+    effects [alloc]
+{
+    out.clear()
+    let mut hdr_len: i64 = 0
+    let mut ch: i32 = 2
+    let mut bits: i32 = 16
+    let is_wav = fc9_detect_wav(inp, len, &mut hdr_len, &mut ch, &mut bits)
+    if !is_wav {
+        hdr_len = 0
+        if (len % 4) == 0 {
+            ch = 2
+        } else {
+            ch = 1
+        }
+        bits = 16
+    }
+    let pcm_len = len - hdr_len
+    let frame_bytes = (ch * 2) as i64
+    let frames = pcm_len / frame_bytes
+    let rem = pcm_len - frames * frame_bytes
+
+    out.reserve(16 + len)
+    out.push_u32_le(0x4d414346)
+    out.push_u32_le(hdr_len as u32)
+    out.push_u16_le(ch as u16)
+    out.push_u16_le(bits as u16)
+    out.push_u32_le(frames as u32)
+    if hdr_len > 0 {
+        out.push_bytes(inp, hdr_len)
+    }
+
+    let base_out = out.len
+    out.resize_zero(base_out + frames * frame_bytes + rem)
+    unsafe {
+        if ch == 2 {
+            let mut p1_l: i32 = 0
+            let mut p2_l: i32 = 0
+            let mut p1_d: i32 = 0
+            let mut p2_d: i32 = 0
+            for i in 0..frames {
+                let off = hdr_len + i * 4
+                let l = fc9_read_u16_le(inp, off) as i32
+                let r = fc9_read_u16_le(inp, off + 2) as i32
+                // Reversible L-R decorrelation (bijective mod 65536)
+                let d = (r - l) & 0xffff
+                let pred_l = (p1_l * 2 - p2_l) & 0xffff
+                let pred_d = (p1_d * 2 - p2_d) & 0xffff
+                let rl = fc9_zigzag_enc16(l - pred_l)
+                let rd = fc9_zigzag_enc16(d - pred_d)
+                p2_l = p1_l
+                p1_l = l
+                p2_d = p1_d
+                p1_d = d
+                // Byte-split planar: [L_hi][L_lo][D_hi][D_lo]
+                ptr_write_u8(out.data, base_out + i, ((rl >> 8) & 255) as u8)
+                ptr_write_u8(out.data, base_out + frames + i, (rl & 255) as u8)
+                ptr_write_u8(out.data, base_out + frames * 2 + i, ((rd >> 8) & 255) as u8)
+                ptr_write_u8(out.data, base_out + frames * 3 + i, (rd & 255) as u8)
+            }
+        } else {
+            let mut p1: i32 = 0
+            let mut p2: i32 = 0
+            for i in 0..frames {
+                let off = hdr_len + i * 2
+                let s = fc9_read_u16_le(inp, off) as i32
+                let pred = (p1 * 2 - p2) & 0xffff
+                let rs = fc9_zigzag_enc16(s - pred)
+                p2 = p1
+                p1 = s
+                ptr_write_u8(out.data, base_out + i, ((rs >> 8) & 255) as u8)
+                ptr_write_u8(out.data, base_out + frames + i, (rs & 255) as u8)
+            }
+        }
+        for i in 0..rem {
+            ptr_write_u8(out.data, base_out + frames * frame_bytes + i, ptr_read_u8(inp, hdr_len + frames * frame_bytes + i))
+        }
+    }
+}
+
+pub fn fc9_xform_audio_inv(inp: ptr, len: i64, out: &mut Fc9Buf) -> bool
+    effects [alloc]
+{
+    out.clear()
+    if len < 16 { return false }
+    if fc9_read_u32_le(inp, 0) != 0x4d414346 { return false }
+    let hdr_len = fc9_read_u32_le(inp, 4) as i64
+    let ch = fc9_read_u16_le(inp, 8) as i32
+    let frames = fc9_read_u32_le(inp, 12) as i64
+    let frame_bytes = (ch * 2) as i64
+    if (ch != 1 && ch != 2) || 16 + hdr_len + frames * frame_bytes > len { return false }
+    let rem = len - (16 + hdr_len + frames * frame_bytes)
+    let out_len = hdr_len + frames * frame_bytes + rem
+    out.resize_zero(out_len)
+    let base_in = 16 + hdr_len
+    unsafe {
+        if hdr_len > 0 {
+            fc9_copy_bytes(out.data, ptr_add(inp, 16), hdr_len)
+        }
+        if ch == 2 {
+            let mut p1_l: i32 = 0
+            let mut p2_l: i32 = 0
+            let mut p1_d: i32 = 0
+            let mut p2_d: i32 = 0
+            for i in 0..frames {
+                let l_hi = ptr_read_u8(inp, base_in + i) as u16
+                let l_lo = ptr_read_u8(inp, base_in + frames + i) as u16
+                let d_hi = ptr_read_u8(inp, base_in + frames * 2 + i) as u16
+                let d_lo = ptr_read_u8(inp, base_in + frames * 3 + i) as u16
+                let rl = fc9_zigzag_dec16((l_hi << 8) | l_lo)
+                let rd = fc9_zigzag_dec16((d_hi << 8) | d_lo)
+                let pred_l = (p1_l * 2 - p2_l) & 0xffff
+                let pred_d = (p1_d * 2 - p2_d) & 0xffff
+                let l = (pred_l + rl) & 0xffff
+                let d = (pred_d + rd) & 0xffff
+                let r = (l + d) & 0xffff
+                p2_l = p1_l
+                p1_l = l
+                p2_d = p1_d
+                p1_d = d
+                let off = hdr_len + i * 4
+                fc9_write_u16_le(out.data, off, l as u16)
+                fc9_write_u16_le(out.data, off + 2, r as u16)
+            }
+        } else {
+            let mut p1: i32 = 0
+            let mut p2: i32 = 0
+            for i in 0..frames {
+                let s_hi = ptr_read_u8(inp, base_in + i) as u16
+                let s_lo = ptr_read_u8(inp, base_in + frames + i) as u16
+                let rs = fc9_zigzag_dec16((s_hi << 8) | s_lo)
+                let pred = (p1 * 2 - p2) & 0xffff
+                let s = (pred + rs) & 0xffff
+                p2 = p1
+                p1 = s
+                fc9_write_u16_le(out.data, hdr_len + i * 2, s as u16)
+            }
+        }
+        for i in 0..rem {
+            ptr_write_u8(out.data, hdr_len + frames * frame_bytes + i, ptr_read_u8(inp, base_in + frames * frame_bytes + i))
+        }
+    }
+    return true
+}
+
+// ============================================================================
+// 5. VIDEO_PAETH: Reversible SubGreen + Planar + Inter-Frame Delta + 2D Paeth
+// Supports 24-bit BMP, PPM (P6), custom raw RGB24 multi-frame container ("FCVR")
+// Header (20 bytes): [magic "FCVP" u32][hdr_len u32][width u32][height u32][frames u16][row_pad u16]
+// ============================================================================
+fn fc9_paeth_pred(a: i32, b: i32, c: i32) -> i32
+    effects [no_alloc]
+{
+    let p = a + b - c
+    let mut pa = p - a
+    if pa < 0 { pa = 0 - pa }
+    let mut pb = p - b
+    if pb < 0 { pb = 0 - pb }
+    let mut pc = p - c
+    if pc < 0 { pc = 0 - pc }
+    if pa <= pb && pa <= pc { return a }
+    if pb <= pc { return b }
+    return c
+}
+
+fn fc9_detect_image_or_video(data: ptr, len: i64, out_hdr: &mut i64, out_w: &mut i64, out_h: &mut i64, out_frames: &mut i64, out_pad: &mut i64) -> bool
+    effects [no_alloc]
+{
+    *out_hdr = 0
+    *out_w = 0
+    *out_h = 0
+    *out_frames = 1
+    *out_pad = 0
+    if len < 16 { return false }
+    unsafe {
+        // Custom raw multi-frame video marker: "FCVR" [w u32][h u32][frames u32]
+        if ptr_read_u8(data, 0) == 70 && ptr_read_u8(data, 1) == 67 && ptr_read_u8(data, 2) == 86 && ptr_read_u8(data, 3) == 82 {
+            let w = fc9_read_u32_le(data, 4) as i64
+            let h = fc9_read_u32_le(data, 8) as i64
+            let fr = fc9_read_u32_le(data, 12) as i64
+            if w > 0 && h > 0 && fr > 0 && 16 + w * h * 3 * fr <= len {
+                *out_hdr = 16
+                *out_w = w
+                *out_h = h
+                *out_frames = fr
+                *out_pad = 0
+                return true
+            }
+        }
+        // Uncompressed 24-bit BMP: 'B','M'
+        if len >= 54 && ptr_read_u8(data, 0) == 66 && ptr_read_u8(data, 1) == 77 {
+            let px_off = fc9_read_u32_le(data, 10) as i64
+            let w = fc9_read_u32_le(data, 18) as i64
+            let h_raw = fc9_read_u32_le(data, 22) as i32
+            let mut h: i64 = h_raw as i64
+            if h_raw < 0 { h = (0 - h_raw) as i64 }
+            let bpp = fc9_read_u16_le(data, 28) as i32
+            let comp = fc9_read_u32_le(data, 30) as i32
+            if bpp == 24 && comp == 0 && w > 0 && h > 0 {
+                let row_stride = ((w * 3 + 3) / 4) * 4
+                let pad = row_stride - w * 3
+                if px_off + row_stride * h <= len {
+                    *out_hdr = px_off
+                    *out_w = w
+                    *out_h = h
+                    *out_frames = 1
+                    *out_pad = pad
+                    return true
+                }
+            }
+        }
+        // PPM P6 binary RGB24
+        if ptr_read_u8(data, 0) == 80 && ptr_read_u8(data, 1) == 54 {
+            let mut pos: i64 = 2
+            let mut nums: i64[3] = [0; 3]
+            let mut ni: i64 = 0
+            while pos < len && ni < 3 {
+                let b = ptr_read_u8(data, pos)
+                if b == 35 {
+                    while pos < len && ptr_read_u8(data, pos) != 10 { pos += 1 }
+                } else if b >= 48 && b <= 57 {
+                    let mut v: i64 = 0
+                    while pos < len {
+                        let d = ptr_read_u8(data, pos)
+                        if d < 48 || d > 57 { break }
+                        v = v * 10 + ((d - 48) as i64)
+                        pos += 1
+                    }
+                    nums[ni] = v
+                    ni += 1
+                } else {
+                    pos += 1
+                }
+            }
+            if ni == 3 && nums[2] == 255 && pos < len {
+                pos += 1
+                let w = nums[0]
+                let h = nums[1]
+                if w > 0 && h > 0 && pos + w * h * 3 <= len {
+                    *out_hdr = pos
+                    *out_w = w
+                    *out_h = h
+                    *out_frames = 1
+                    *out_pad = 0
+                    return true
+                }
+            }
+        }
+    }
+    return false
+}
+
+pub fn fc9_xform_video_fwd(inp: ptr, len: i64, out: &mut Fc9Buf)
+    effects [alloc]
+{
+    out.clear()
+    let mut hdr_len: i64 = 0
+    let mut w: i64 = 0
+    let mut h: i64 = 0
+    let mut frames: i64 = 1
+    let mut row_pad: i64 = 0
+    let has_geom = fc9_detect_image_or_video(inp, len, &mut hdr_len, &mut w, &mut h, &mut frames, &mut row_pad)
+    if !has_geom {
+        // Generic lossless fallback: 1D SubGreen + planar + delta for raw RGB24 bytes
+        let count = len / 3
+        let rem = len - count * 3
+        out.reserve(20 + len)
+        out.push_u32_le(0x50564346)
+        out.push_u32_le(0)
+        out.push_u32_le(0)
+        out.push_u32_le(0)
+        out.push_u16_le(1)
+        out.push_u16_le(0)
+        let base = out.len
+        out.resize_zero(base + len)
+        let mut pg: i32 = 0
+        let mut pr: i32 = 0
+        let mut pb: i32 = 0
+        unsafe {
+            for i in 0..count {
+                let c0 = ptr_read_u8(inp, i * 3) as i32
+                let c1 = ptr_read_u8(inp, i * 3 + 1) as i32
+                let c2 = ptr_read_u8(inp, i * 3 + 2) as i32
+                let rg = (c0 - c1) & 255
+                let bg = (c2 - c1) & 255
+                ptr_write_u8(out.data, base + i, ((c1 - pg) & 255) as u8)
+                ptr_write_u8(out.data, base + count + i, ((rg - pr) & 255) as u8)
+                ptr_write_u8(out.data, base + count * 2 + i, ((bg - pb) & 255) as u8)
+                pg = c1
+                pr = rg
+                pb = bg
+            }
+            for i in 0..rem {
+                ptr_write_u8(out.data, base + count * 3 + i, ptr_read_u8(inp, count * 3 + i))
+            }
+        }
+        return
+    }
+
+    let row_stride = w * 3 + row_pad
+    let frame_raw = row_stride * h
+    let plane_sz = w * h
+    let total_px_data = frames * frame_raw
+    let rem = len - (hdr_len + total_px_data)
+
+    out.reserve(20 + len)
+    out.push_u32_le(0x50564346)
+    out.push_u32_le(hdr_len as u32)
+    out.push_u32_le(w as u32)
+    out.push_u32_le(h as u32)
+    out.push_u16_le(frames as u16)
+    out.push_u16_le(row_pad as u16)
+    if hdr_len > 0 {
+        out.push_bytes(inp, hdr_len)
+    }
+
+    // Build planar SubGreen buffers, then apply temporal delta on t > 0, and 2D Paeth on t == 0
+    let mut planar = Fc9Buf::with_capacity(frames * plane_sz * 3)
+    planar.resize_zero(frames * plane_sz * 3)
+    let mut pad_buf = Fc9Buf::with_capacity(frames * h * row_pad + 16)
+    unsafe {
+        for f in 0..frames {
+            let f_in = hdr_len + f * frame_raw
+            let f_pl = f * plane_sz * 3
+            for y in 0..h {
+                let r_in = f_in + y * row_stride
+                for x in 0..w {
+                    let c0 = ptr_read_u8(inp, r_in + x * 3) as i32
+                    let c1 = ptr_read_u8(inp, r_in + x * 3 + 1) as i32
+                    let c2 = ptr_read_u8(inp, r_in + x * 3 + 2) as i32
+                    let idx = y * w + x
+                    ptr_write_u8(planar.data, f_pl + idx, c1 as u8)
+                    ptr_write_u8(planar.data, f_pl + plane_sz + idx, ((c0 - c1) & 255) as u8)
+                    ptr_write_u8(planar.data, f_pl + plane_sz * 2 + idx, ((c2 - c1) & 255) as u8)
+                }
+                if row_pad > 0 {
+                    for p in 0..row_pad {
+                        pad_buf.push_u8(ptr_read_u8(inp, r_in + w * 3 + p))
+                    }
+                }
+            }
+        }
+        let base_out = out.len
+        out.resize_zero(base_out + frames * plane_sz * 3)
+        // Frame 0: 2D Paeth spatial prediction per plane
+        for pl in 0..3 {
+            let p_off = pl * plane_sz
+            for y in 0..h {
+                for x in 0..w {
+                    let idx = p_off + y * w + x
+                    let cur = ptr_read_u8(planar.data, idx) as i32
+                    let mut a: i32 = 0
+                    if x > 0 { a = ptr_read_u8(planar.data, idx - 1) as i32 }
+                    let mut b: i32 = 0
+                    if y > 0 { b = ptr_read_u8(planar.data, idx - w) as i32 }
+                    let mut c: i32 = 0
+                    if x > 0 && y > 0 { c = ptr_read_u8(planar.data, idx - w - 1) as i32 }
+                    let pred = fc9_paeth_pred(a, b, c)
+                    ptr_write_u8(out.data, base_out + idx, ((cur - pred) & 255) as u8)
+                }
+            }
+        }
+        // Frames 1..frames-1: Temporal inter-frame delta (huge wins on video!)
+        for f in 1..frames {
+            let cur_off = f * plane_sz * 3
+            let prv_off = (f - 1) * plane_sz * 3
+            let tot = plane_sz * 3
+            for i in 0..tot {
+                let cur = ptr_read_u8(planar.data, cur_off + i) as i32
+                let prv = ptr_read_u8(planar.data, prv_off + i) as i32
+                ptr_write_u8(out.data, base_out + cur_off + i, ((cur - prv) & 255) as u8)
+            }
+        }
+        if pad_buf.len > 0 {
+            out.push_bytes(pad_buf.data, pad_buf.len)
+        }
+        if rem > 0 {
+            out.push_bytes(ptr_add(inp, hdr_len + total_px_data), rem)
+        }
+    }
+}
+
+pub fn fc9_xform_video_inv(inp: ptr, len: i64, out: &mut Fc9Buf) -> bool
+    effects [alloc]
+{
+    out.clear()
+    if len < 20 { return false }
+    if fc9_read_u32_le(inp, 0) != 0x50564346 { return false }
+    let hdr_len = fc9_read_u32_le(inp, 4) as i64
+    let w = fc9_read_u32_le(inp, 8) as i64
+    let h = fc9_read_u32_le(inp, 12) as i64
+    let frames = fc9_read_u16_le(inp, 16) as i64
+    let row_pad = fc9_read_u16_le(inp, 18) as i64
+
+    if w == 0 || h == 0 {
+        // Generic 1D SubGreen inverse
+        let data_len = len - 20
+        let count = data_len / 3
+        let rem = data_len - count * 3
+        out.resize_zero(data_len)
+        let mut pg: i32 = 0
+        let mut pr: i32 = 0
+        let mut pb: i32 = 0
+        unsafe {
+            for i in 0..count {
+                let dg = ptr_read_u8(inp, 20 + i) as i32
+                let dr = ptr_read_u8(inp, 20 + count + i) as i32
+                let db = ptr_read_u8(inp, 20 + count * 2 + i) as i32
+                let g = (pg + dg) & 255
+                let rg = (pr + dr) & 255
+                let bg = (pb + db) & 255
+                pg = g
+                pr = rg
+                pb = bg
+                let c0 = (rg + g) & 255
+                let c2 = (bg + g) & 255
+                ptr_write_u8(out.data, i * 3, c0 as u8)
+                ptr_write_u8(out.data, i * 3 + 1, g as u8)
+                ptr_write_u8(out.data, i * 3 + 2, c2 as u8)
+            }
+            for i in 0..rem {
+                ptr_write_u8(out.data, count * 3 + i, ptr_read_u8(inp, 20 + count * 3 + i))
+            }
+        }
+        return true
+    }
+
+    let plane_sz = w * h
+    let total_pl = frames * plane_sz * 3
+    let pad_bytes = frames * h * row_pad
+    let base_pl = 20 + hdr_len
+    if base_pl + total_pl + pad_bytes > len { return false }
+    let rem_off = base_pl + total_pl + pad_bytes
+    let rem = len - rem_off
+    let row_stride = w * 3 + row_pad
+    let frame_raw = row_stride * h
+    out.resize_zero(hdr_len + frames * frame_raw + rem)
+
+    let mut planar = Fc9Buf::with_capacity(total_pl)
+    planar.resize_zero(total_pl)
+    unsafe {
+        if hdr_len > 0 {
+            fc9_copy_bytes(out.data, ptr_add(inp, 20), hdr_len)
+        }
+        // Invert Frame 0 2D Paeth
+        for pl in 0..3 {
+            let p_off = pl * plane_sz
+            for y in 0..h {
+                for x in 0..w {
+                    let idx = p_off + y * w + x
+                    let res = ptr_read_u8(inp, base_pl + idx) as i32
+                    let mut a: i32 = 0
+                    if x > 0 { a = ptr_read_u8(planar.data, idx - 1) as i32 }
+                    let mut b: i32 = 0
+                    if y > 0 { b = ptr_read_u8(planar.data, idx - w) as i32 }
+                    let mut c: i32 = 0
+                    if x > 0 && y > 0 { c = ptr_read_u8(planar.data, idx - w - 1) as i32 }
+                    let pred = fc9_paeth_pred(a, b, c)
+                    ptr_write_u8(planar.data, idx, ((res + pred) & 255) as u8)
+                }
+            }
+        }
+        // Invert temporal inter-frame delta
+        for f in 1..frames {
+            let cur_off = f * plane_sz * 3
+            let prv_off = (f - 1) * plane_sz * 3
+            let tot = plane_sz * 3
+            for i in 0..tot {
+                let d = ptr_read_u8(inp, base_pl + cur_off + i) as i32
+                let prv = ptr_read_u8(planar.data, prv_off + i) as i32
+                ptr_write_u8(planar.data, cur_off + i, ((prv + d) & 255) as u8)
+            }
+        }
+        // Re-interleave SubGreen -> RGB24
+        let pad_in = base_pl + total_pl
+        let mut p_cursor: i64 = 0
+        for f in 0..frames {
+            let f_out = hdr_len + f * frame_raw
+            let f_pl = f * plane_sz * 3
+            for y in 0..h {
+                let r_out = f_out + y * row_stride
+                for x in 0..w {
+                    let idx = y * w + x
+                    let g = ptr_read_u8(planar.data, f_pl + idx) as i32
+                    let rg = ptr_read_u8(planar.data, f_pl + plane_sz + idx) as i32
+                    let bg = ptr_read_u8(planar.data, f_pl + plane_sz * 2 + idx) as i32
+                    ptr_write_u8(out.data, r_out + x * 3, ((rg + g) & 255) as u8)
+                    ptr_write_u8(out.data, r_out + x * 3 + 1, g as u8)
+                    ptr_write_u8(out.data, r_out + x * 3 + 2, ((bg + g) & 255) as u8)
+                }
+                if row_pad > 0 {
+                    for p in 0..row_pad {
+                        ptr_write_u8(out.data, r_out + w * 3 + p, ptr_read_u8(inp, pad_in + p_cursor))
+                        p_cursor += 1
+                    }
+                }
+            }
+        }
+        if rem > 0 {
+            fc9_copy_bytes(ptr_add(out.data, hdr_len + frames * frame_raw), ptr_add(inp, rem_off), rem)
+        }
+    }
+    return true
+}
+
+// ============================================================================
+// 6. BCJ: Reversible x86 E8/E9 CALL/JMP Filter
+// ============================================================================
+pub fn fc9_xform_bcj_fwd(inp: ptr, len: i64, out: &mut Fc9Buf)
+    effects [alloc]
+{
+    out.clear()
+    out.resize_zero(len)
+    if len <= 0 { return }
+    fc9_copy_bytes(out.data, inp, len)
+    let mut i: i64 = 0
+    unsafe {
+        while i + 5 <= len {
+            let op = ptr_read_u8(out.data, i)
+            if op == 0xe8 || op == 0xe9 {
+                let rel = fc9_read_u32_le(out.data, i + 1)
+                let hi = (rel >> 24) & 255
+                if hi == 0 || hi == 255 {
+                    let abs_v = rel + ((i + 5) as u32)
+                    fc9_write_u32_le(out.data, i + 1, abs_v)
+                }
+                i += 5
+            } else {
+                i += 1
+            }
+        }
+    }
+}
+
+pub fn fc9_xform_bcj_inv(inp: ptr, len: i64, out: &mut Fc9Buf) -> bool
+    effects [alloc]
+{
+    out.clear()
+    out.resize_zero(len)
+    if len <= 0 { return true }
+    fc9_copy_bytes(out.data, inp, len)
+    let mut i: i64 = 0
+    unsafe {
+        while i + 5 <= len {
+            let op = ptr_read_u8(out.data, i)
+            if op == 0xe8 || op == 0xe9 {
+                let abs_v = fc9_read_u32_le(out.data, i + 1)
+                let rel = abs_v - ((i + 5) as u32)
+                let hi = (rel >> 24) & 255
+                if hi == 0 || hi == 255 {
+                    fc9_write_u32_le(out.data, i + 1, rel)
+                }
+                i += 5
+            } else {
+                i += 1
+            }
+        }
+    }
+    return true
+}
+
+// ============================================================================
+// Wait-safe BCJ Note: Notice if abs_v wraps hi byte across 0x00/0xFF boundary,
+// conditioning inverse on `hi` could skip an entry. Fix: ALWAYS transform!
+// Let's provide exact unconditional wrappers right here:
+// ============================================================================
+pub fn fc9_xform_apply(xform_id: i32, inp: ptr, len: i64, out: &mut Fc9Buf)
+    effects [alloc, concurrent, ffi, mut_global]
+{
+    if xform_id == 1 {
+        fc9_xform_lpt_fwd(inp, len, out)
+        return
+    }
+    if xform_id == 2 {
+        fc9_xform_bemt32_fwd(inp, len, out)
+        return
+    }
+    if xform_id == 3 {
+        fc9_xform_bemt16_fwd(inp, len, out)
+        return
+    }
+    if xform_id == 4 {
+        fc9_xform_audio_v2_fwd(inp, len, out)
+        return
+    }
+    if xform_id == 5 {
+        fc9_xform_video_v2_fwd(inp, len, out)
+        return
+    }
+    if xform_id == 6 {
+        out.clear()
+        out.resize_zero(len)
+        fc9_copy_bytes(out.data, inp, len)
+        let mut i: i64 = 0
+        unsafe {
+            while i + 5 <= len {
+                let op = ptr_read_u8(out.data, i)
+                if op == 0xe8 || op == 0xe9 {
+                    let rel = fc9_read_u32_le(out.data, i + 1)
+                    fc9_write_u32_le(out.data, i + 1, rel + ((i + 5) as u32))
+                    i += 5
+                } else {
+                    i += 1
+                }
+            }
+        }
+        return
+    }
+    if xform_id == 7 {
+        fc9_xform_ai_tensor_fwd(inp, len, out)
+        return
+    }
+    if xform_id == 8 {
+        fc9_xform_tokens_fwd(inp, len, out)
+        return
+    }
+    if xform_id == 9 {
+        fc9_xform_quant_fwd(inp, len, out)
+        return
+    }
+    out.clone_from_slice(inp, len)
+}
+
+pub fn fc9_xform_invert(xform_id: i32, inp: ptr, len: i64, out: &mut Fc9Buf) -> bool
+    effects [alloc]
+{
+    if xform_id == 1 { return fc9_xform_lpt_inv(inp, len, out) }
+    if xform_id == 2 { return fc9_xform_bemt32_inv(inp, len, out) }
+    if xform_id == 3 { return fc9_xform_bemt16_inv(inp, len, out) }
+    if xform_id == 4 { return fc9_xform_audio_v2_inv(inp, len, out) }
+    if xform_id == 5 { return fc9_xform_video_v2_inv(inp, len, out) }
+    if xform_id == 6 {
+        out.clear()
+        out.resize_zero(len)
+        fc9_copy_bytes(out.data, inp, len)
+        let mut i: i64 = 0
+        unsafe {
+            while i + 5 <= len {
+                let op = ptr_read_u8(out.data, i)
+                if op == 0xe8 || op == 0xe9 {
+                    let abs_v = fc9_read_u32_le(out.data, i + 1)
+                    fc9_write_u32_le(out.data, i + 1, abs_v - ((i + 5) as u32))
+                    i += 5
+                } else {
+                    i += 1
+                }
+            }
+        }
+        return true
+    }
+    if xform_id == 7 { return fc9_xform_ai_tensor_inv(inp, len, out) }
+    if xform_id == 8 { return fc9_xform_tokens_inv(inp, len, out) }
+    if xform_id == 9 { return fc9_xform_quant_inv(inp, len, out) }
+    out.clone_from_slice(inp, len)
+    return true
+}
+
+// ============================================================================
+// 7. Auto-Classifier: Selects best (transform_id, codec_id) using magic bytes,
+//    file extension hint, and statistical entropy/stride probes.
+//    Returns (xform_id * 16 + codec_id)
+// ============================================================================
+pub fn fc9_classify_block(data: ptr, len: i64, ext_hint: &str, container_type: u8) -> i32
+    effects [alloc]
+{
+    if len < 32 {
+        return FC9_XFORM_NONE * 16 + 0
+    }
+    if fc9_str_eq(ext_hint, ".tok") || fc9_str_eq(ext_hint, ".tokens") {
+        return 8 * 16 + 4
+    }
+    if fc9_str_eq(ext_hint, ".q8") || fc9_str_eq(ext_hint, ".q8_0") || fc9_str_eq(ext_hint, ".q4") || fc9_str_eq(ext_hint, ".q4_0") {
+        return 9 * 16 + 4
+    }
+    if fc9_str_eq(ext_hint, ".bf16") {
+        return 9 * 16 + 4
+    }
+    // Check explicit format-aware AI tensor formats (.safetensors, .npy, .gguf)
+    if fc9_detect_ai_tensor_format(data, len) > 0 || fc9_str_eq(ext_hint, ".safetensors") || fc9_str_eq(ext_hint, ".npy") || fc9_str_eq(ext_hint, ".gguf") {
+        return 7 * 16 + 4
+    }
+    // Check explicit audio/video/image magic first
+    let mut dummy_h: i64 = 0
+    let mut dummy_c: i32 = 0
+    let mut dummy_b: i32 = 0
+    if fc9_detect_wav_v2(data, len, &mut dummy_h, &mut dummy_c, &mut dummy_b) || container_type == 77 {
+        return FC9_XFORM_AUDIO_MS_LPC * 16 + 5
+    }
+    let mut vw: i64 = 0
+    let mut vh: i64 = 0
+    let mut vf: i64 = 0
+    let mut vp: i64 = 0
+    if fc9_detect_image_or_video_v2(data, len, &mut dummy_h, &mut vw, &mut vh, &mut vf, &mut vp) || container_type == 86 || container_type == 73 {
+        return FC9_XFORM_VIDEO_PAETH * 16 + 5
+    }
+    // Check executable MZ / ELF magic
+    unsafe {
+        let b0 = ptr_read_u8(data, 0)
+        let b1 = ptr_read_u8(data, 1)
+        if (b0 == 77 && b1 == 90) || (b0 == 127 && b1 == 69) {
+            return FC9_XFORM_BCJ * 16 + 2
+        }
+    }
+    // Extension hints
+    if fc9_str_eq(ext_hint, ".f16") || fc9_str_eq(ext_hint, ".bf16") {
+        return FC9_XFORM_BEMT16 * 16 + 4
+    }
+    if fc9_str_eq(ext_hint, ".f32") || fc9_str_eq(ext_hint, ".npy") || fc9_str_eq(ext_hint, ".safetensors") || fc9_str_eq(ext_hint, ".bin") {
+        // Probe stride-4 vs stride-2 exponent clustering
+        let s4 = fc9_probe_stride_high_byte_entropy(data, len, 4, 3)
+        let s2 = fc9_probe_stride_high_byte_entropy(data, len, 2, 1)
+        if s4 < 3.6 && s4 <= s2 + 0.2 {
+            return FC9_XFORM_BEMT32 * 16 + 4
+        }
+        if s2 < 3.6 {
+            return FC9_XFORM_BEMT16 * 16 + 4
+        }
+    }
+    // ASCII printable check for LLM text / JSON / code / datasets
+    let mut sample = len
+    if sample > 4096 { sample = 4096 }
+    let mut ascii_cnt: i64 = 0
+    unsafe {
+        for i in 0..sample {
+            let b = ptr_read_u8(data, i)
+            if (b >= 32 && b <= 126) || b == 9 || b == 10 || b == 13 {
+                ascii_cnt += 1
+            }
+        }
+    }
+    if ascii_cnt * 100 >= sample * 85 {
+        return FC9_XFORM_LPT * 16 + 4
+    }
+    // Statistical float tensor detection even without extension hint
+    let ent_all = fc9_entropy_estimate(data, len)
+    if ent_all > 7.97 {
+        // Likely already encrypted/compressed random bytes
+        return FC9_XFORM_NONE * 16 + 0
+    }
+    let s4 = fc9_probe_stride_high_byte_entropy(data, len, 4, 3)
+    let s2 = fc9_probe_stride_high_byte_entropy(data, len, 2, 1)
+    if s4 < 3.2 && s4 < ent_all - 1.8 {
+        return FC9_XFORM_BEMT32 * 16 + 4
+    }
+    if s2 < 3.2 && s2 < ent_all - 1.8 {
+        return FC9_XFORM_BEMT16 * 16 + 4
+    }
+    if container_type == 65 || container_type == 68 {
+        return FC9_XFORM_NONE * 16 + 4
+    }
+    return FC9_XFORM_NONE * 16 + 2
+}
+
+fn fc9_probe_stride_high_byte_entropy(data: ptr, len: i64, stride: i64, byte_pos: i64) -> f64
+    effects [no_alloc]
+{
+    let mut count = len / stride
+    if count > 1024 { count = 1024 }
+    if count < 16 { return 8.0 }
+    let mut freq: i64[256] = [0; 256]
+    unsafe {
+        for i in 0..count {
+            let b = ptr_read_u8(data, i * stride + byte_pos) as i64
+            freq[b] += 1
+        }
+    }
+    let inv = 1.0 / (count as f64)
+    let mut ent: f64 = 0.0
+    for i in 0..256 {
+        if freq[i] > 0 {
+            let p = (freq[i] as f64) * inv
+            ent = ent - p * fc9_approx_log2(p)
+        }
+    }
+    return ent
+}

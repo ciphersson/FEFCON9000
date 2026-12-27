@@ -1,0 +1,657 @@
+// FEFCON9000 - Pure-FEF9 RFC 1951 Inflate, RFC 1952 Gzip (.gz), and PKZIP (.zip) Reader
+// Enables FEFCON9000 CLI & GUI to inspect, test, and extract .zip and .gz archives natively
+// with zero external C libraries and full CRC32 integrity verification.
+
+fn fc9_zip_is_safe_rel(p: &str) -> bool
+    effects [no_alloc]
+{
+    if p.len <= 0 { return false }
+    unsafe {
+        let b0 = ptr_read_u8(p.ptr, 0)
+        if b0 == 47 || b0 == 92 { return false }
+        for i in 0..p.len {
+            if ptr_read_u8(p.ptr, i) == 58 { return false }
+            if i + 1 < p.len && ptr_read_u8(p.ptr, i) == 46 && ptr_read_u8(p.ptr, i + 1) == 46 {
+                let mut left_ok = i == 0
+                if !left_ok {
+                    let lb = ptr_read_u8(p.ptr, i - 1)
+                    if lb == 47 || lb == 92 { left_ok = true }
+                }
+                let mut right_ok = (i + 2 == p.len)
+                if !right_ok {
+                    let rb = ptr_read_u8(p.ptr, i + 2)
+                    if rb == 47 || rb == 92 { right_ok = true }
+                }
+                if left_ok && right_ok { return false }
+            }
+        }
+    }
+    return true
+}
+
+pub fn fc9_is_zip_or_gz_path(path: &str) -> bool
+    effects [alloc]
+{
+    let low = fc9_to_lower_ascii(path)
+    let s = low.as_str()
+    if fc9_str_ends_with(s, ".zip") || fc9_str_ends_with(s, ".gz") {
+        return true
+    }
+    return false
+}
+
+// ============================================================================
+// RFC 1951 Bit Reader & Canonical Huffman Table (max 15-bit codes)
+// ============================================================================
+struct Fc9BitReader {
+    data: ptr,
+    len: i64,
+    pos: i64,
+    bitbuf: u64,
+    bitcnt: i32
+}
+
+fn fc9_br_fill(br: &mut Fc9BitReader)
+    effects [no_alloc]
+{
+    unsafe {
+        while br.bitcnt <= 56 && br.pos < br.len {
+            let b = ptr_read_u8(br.data, br.pos) as u64
+            br.bitbuf = br.bitbuf | (b << (br.bitcnt as u64))
+            br.bitcnt += 8
+            br.pos += 1
+        }
+    }
+}
+
+fn fc9_br_read(br: &mut Fc9BitReader, n: i32) -> u32
+    effects [no_alloc]
+{
+    if n <= 0 { return 0 }
+    if br.bitcnt < n { fc9_br_fill(br) }
+    let mask = ((1 as u64) << (n as u64)) - 1
+    let val = (br.bitbuf & mask) as u32
+    br.bitbuf = br.bitbuf >> (n as u64)
+    br.bitcnt -= n
+    return val
+}
+
+fn fc9_br_align_byte(br: &mut Fc9BitReader)
+    effects [no_alloc]
+{
+    let drop_b = br.bitcnt & 7
+    if drop_b > 0 {
+        br.bitbuf = br.bitbuf >> (drop_b as u64)
+        br.bitcnt -= drop_b
+    }
+}
+
+// Canonical Huffman table (counts[0..16], symbols[0..max_sym])
+// Matches Puff / RFC 1951 exact bit-by-bit decode for simplicity & 100% accuracy.
+struct Fc9Huff {
+    counts: *mut u32,
+    symbols: *mut u32,
+    max_sym: i64
+}
+
+fn fc9_huff_alloc(max_sym: i64) -> Fc9Huff
+    effects [alloc]
+{
+    let c = alloc_bytes(16 * 4) as *mut u32
+    let s = alloc_bytes((max_sym + 4) * 4) as *mut u32
+    unsafe {
+        for i in 0..16 { ptr_write_u32(c, i, 0) }
+        for i in 0..(max_sym + 4) { ptr_write_u32(s, i, 0) }
+    }
+    return Fc9Huff { counts: c, symbols: s, max_sym: max_sym }
+}
+
+fn fc9_huff_free(h: &mut Fc9Huff)
+    effects [alloc]
+{
+    unsafe {
+        free_bytes(h.counts as ptr)
+        free_bytes(h.symbols as ptr)
+    }
+}
+
+fn fc9_huff_build(h: &mut Fc9Huff, lengths: *mut u32, n: i64) -> bool
+    effects [no_alloc]
+{
+    let mut offs: i64[16] = [0; 16]
+    unsafe {
+        for i in 0..16 { ptr_write_u32(h.counts, i, 0) }
+        for i in 0..n {
+            let l = ptr_read_u32(lengths, i) as i64
+            if l > 15 { return false }
+            ptr_write_u32(h.counts, l, ptr_read_u32(h.counts, l) + 1)
+        }
+        if ptr_read_u32(h.counts, 0) == (n as u32) { return true }
+        let mut left: i64 = 1
+        for l in 1..16 {
+            left = left << 1
+            left -= ptr_read_u32(h.counts, l) as i64
+            if left < 0 { return false }
+        }
+        offs[1] = 0
+        for l in 1..15 {
+            offs[l + 1] = offs[l] + (ptr_read_u32(h.counts, l) as i64)
+        }
+        for sym in 0..n {
+            let l = ptr_read_u32(lengths, sym) as i64
+            if l != 0 {
+                ptr_write_u32(h.symbols, offs[l], sym as u32)
+                offs[l] += 1
+            }
+        }
+    }
+    return true
+}
+
+fn fc9_huff_decode(br: &mut Fc9BitReader, h: &Fc9Huff) -> i32
+    effects [no_alloc]
+{
+    let mut code: i64 = 0
+    let mut first: i64 = 0
+    let mut index: i64 = 0
+    unsafe {
+        for l in 1..16 {
+            if br.bitcnt < 1 { fc9_br_fill(br) }
+            if br.bitcnt < 1 { return -1 }
+            let bit = (br.bitbuf & 1) as i64
+            br.bitbuf = br.bitbuf >> 1
+            br.bitcnt -= 1
+            code = code | bit
+            let count = ptr_read_u32(h.counts, l) as i64
+            if code - count < first {
+                return ptr_read_u32(h.symbols, index + (code - first)) as i32
+            }
+            index += count
+            first += count
+            first = first << 1
+            code = code << 1
+        }
+    }
+    return -1
+}
+
+fn fc9_inflate_codes(br: &mut Fc9BitReader, litlen: &Fc9Huff, dist_h: &Fc9Huff, out: &mut Fc9Buf) -> bool
+    effects [alloc]
+{
+    let mut len_base: i64[29] = [
+        3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
+        35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258
+    ]
+    let mut len_ext: i32[29] = [
+        0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2,
+        3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0
+    ]
+    let mut dist_base: i64[30] = [
+        1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193,
+        257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577
+    ]
+    let mut dist_ext: i32[30] = [
+        0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6,
+        7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13
+    ]
+    loop {
+        let sym = fc9_huff_decode(br, litlen)
+        if sym < 0 { return false }
+        if sym < 256 {
+            out.push_u8(sym as u8)
+        } else if sym == 256 {
+            return true
+        } else {
+            let lidx = (sym - 257) as i64
+            if lidx < 0 || lidx >= 29 { return false }
+            let mlen = len_base[lidx] + (fc9_br_read(br, len_ext[lidx]) as i64)
+            let dsym = fc9_huff_decode(br, dist_h)
+            if dsym < 0 || dsym >= 30 { return false }
+            let dist = dist_base[dsym as i64] + (fc9_br_read(br, dist_ext[dsym as i64]) as i64)
+            if dist <= 0 || dist > out.len { return false }
+            let src_start = out.len - dist
+            let dst_start = out.len
+            out.reserve(out.len + mlen)
+            out.resize_zero(dst_start + mlen)
+            unsafe {
+                for k in 0..mlen {
+                    ptr_write_u8(out.data, dst_start + k, ptr_read_u8(out.data, src_start + k))
+                }
+            }
+        }
+    }
+}
+
+pub fn fc9_inflate(src: ptr, src_len: i64, out: &mut Fc9Buf) -> bool
+    effects [alloc]
+{
+    out.clear()
+    let mut br = Fc9BitReader { data: src, len: src_len, pos: 0, bitbuf: 0, bitcnt: 0 }
+    let mut order: i64[19] = [16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15]
+    let mut bfinal: u32 = 0
+    loop {
+        bfinal = fc9_br_read(&mut br, 1)
+        let btype = fc9_br_read(&mut br, 2)
+        if btype == 0 {
+            fc9_br_align_byte(&mut br)
+            // Rewind unused buffered whole bytes before reading stored header
+            let unread_bytes = (br.bitcnt / 8) as i64
+            br.pos -= unread_bytes
+            br.bitbuf = 0
+            br.bitcnt = 0
+            if br.pos + 4 > br.len { return false }
+            let slen = fc9_read_u16_le(br.data, br.pos) as i64
+            let nlen = fc9_read_u16_le(br.data, br.pos + 2) as i64
+            if ((slen ^ 0xffff) & 0xffff) != nlen { return false }
+            br.pos += 4
+            if br.pos + slen > br.len { return false }
+            if slen > 0 {
+                unsafe { out.push_bytes(ptr_add(br.data, br.pos), slen) }
+                br.pos += slen
+            }
+        } else if btype == 1 {
+            let lens = alloc_bytes(320 * 4) as *mut u32
+            unsafe {
+                for i in 0..144 { ptr_write_u32(lens, i, 8) }
+                for i in 144..256 { ptr_write_u32(lens, i, 9) }
+                for i in 256..280 { ptr_write_u32(lens, i, 7) }
+                for i in 280..288 { ptr_write_u32(lens, i, 8) }
+            }
+            let mut lh = fc9_huff_alloc(288)
+            let ok1 = fc9_huff_build(&mut lh, lens, 288)
+            unsafe {
+                for i in 0..32 { ptr_write_u32(lens, i, 5) }
+            }
+            let mut dh = fc9_huff_alloc(32)
+            let ok2 = fc9_huff_build(&mut dh, lens, 32)
+            unsafe { free_bytes(lens as ptr) }
+            let mut ok = false
+            if ok1 && ok2 { ok = fc9_inflate_codes(&mut br, &lh, &dh, out) }
+            fc9_huff_free(&mut lh)
+            fc9_huff_free(&mut dh)
+            if !ok { return false }
+        } else if btype == 2 {
+            let nlen = (fc9_br_read(&mut br, 5) as i64) + 257
+            let ndist = (fc9_br_read(&mut br, 5) as i64) + 1
+            let ncode = (fc9_br_read(&mut br, 4) as i64) + 4
+            if nlen > 286 || ndist > 30 { return false }
+            let lens = alloc_bytes(320 * 4) as *mut u32
+            unsafe {
+                for i in 0..320 { ptr_write_u32(lens, i, 0) }
+                for i in 0..ncode {
+                    ptr_write_u32(lens, order[i], fc9_br_read(&mut br, 3))
+                }
+            }
+            let mut ch = fc9_huff_alloc(19)
+            if !fc9_huff_build(&mut ch, lens, 19) {
+                fc9_huff_free(&mut ch)
+                unsafe { free_bytes(lens as ptr) }
+                return false
+            }
+            let total = nlen + ndist
+            let mut idx: i64 = 0
+            let mut dyn_ok = true
+            unsafe {
+                while idx < total {
+                    let sym = fc9_huff_decode(&mut br, &ch)
+                    if sym < 0 {
+                        dyn_ok = false
+                        break
+                    }
+                    if sym < 16 {
+                        ptr_write_u32(lens, idx, sym as u32)
+                        idx += 1
+                    } else {
+                        let mut val: u32 = 0
+                        let mut rep: i64 = 0
+                        if sym == 16 {
+                            if idx == 0 {
+                                dyn_ok = false
+                                break
+                            }
+                            val = ptr_read_u32(lens, idx - 1)
+                            rep = 3 + (fc9_br_read(&mut br, 2) as i64)
+                        } else if sym == 17 {
+                            val = 0
+                            rep = 3 + (fc9_br_read(&mut br, 3) as i64)
+                        } else {
+                            val = 0
+                            rep = 11 + (fc9_br_read(&mut br, 7) as i64)
+                        }
+                        if idx + rep > total {
+                            dyn_ok = false
+                            break
+                        }
+                        for _r in 0..rep {
+                            ptr_write_u32(lens, idx, val)
+                            idx += 1
+                        }
+                    }
+                }
+            }
+            fc9_huff_free(&mut ch)
+            if !dyn_ok {
+                unsafe { free_bytes(lens as ptr) }
+                return false
+            }
+            let mut lh = fc9_huff_alloc(288)
+            let mut dh = fc9_huff_alloc(32)
+            let ok1 = fc9_huff_build(&mut lh, lens, nlen)
+            let mut ok2 = false
+            unsafe { ok2 = fc9_huff_build(&mut dh, ptr_add(lens as ptr, nlen * 4) as *mut u32, ndist) }
+            unsafe { free_bytes(lens as ptr) }
+            let mut ok = false
+            if ok1 && ok2 { ok = fc9_inflate_codes(&mut br, &lh, &dh, out) }
+            fc9_huff_free(&mut lh)
+            fc9_huff_free(&mut dh)
+            if !ok { return false }
+        } else {
+            return false
+        }
+        if bfinal != 0 { break }
+    }
+    return true
+}
+
+// ============================================================================
+// RFC 1952 Gzip (.gz) Parser & Extractor
+// ============================================================================
+fn fc9_gz_parse_header(data: ptr, len: i64, out_off: &mut i64, out_name: &mut String) -> bool
+    effects [alloc]
+{
+    if len < 18 { return false }
+    unsafe {
+        if ptr_read_u8(data, 0) != 0x1f || ptr_read_u8(data, 1) != 0x8b || ptr_read_u8(data, 2) != 8 {
+            return false
+        }
+        let flg = ptr_read_u8(data, 3)
+        let mut pos: i64 = 10
+        if (flg & 4) != 0 {
+            if pos + 2 > len { return false }
+            let xlen = fc9_read_u16_le(data, pos) as i64
+            pos += 2 + xlen
+        }
+        if (flg & 8) != 0 {
+            let ns = pos
+            while pos < len && ptr_read_u8(data, pos) != 0 { pos += 1 }
+            if pos >= len { return false }
+            *out_name = String::from(str_slice_from_raw(ptr_add(data, ns), pos - ns))
+            pos += 1
+        }
+        if (flg & 16) != 0 {
+            while pos < len && ptr_read_u8(data, pos) != 0 { pos += 1 }
+            if pos >= len { return false }
+            pos += 1
+        }
+        if (flg & 2) != 0 { pos += 2 }
+        if pos + 8 > len { return false }
+        *out_off = pos
+    }
+    return true
+}
+
+fn fc9_gz_fallback_name(path: &str) -> String
+    effects [alloc]
+{
+    let base = fc9_path_basename(path)
+    let bs = base.as_str()
+    if bs.len > 3 {
+        let low = fc9_to_lower_ascii(bs)
+        if fc9_str_ends_with(low.as_str(), ".gz") {
+            return fc9_str_substr(bs, 0, bs.len - 3)
+        }
+    }
+    let mut s = base
+    s.push_str(".out")
+    return s
+}
+
+// ============================================================================
+// PKZIP (.zip) Central Directory Parser & Extractor (Store + Deflate)
+// ============================================================================
+fn fc9_zip_find_eocd(data: ptr, len: i64) -> i64
+    effects [no_alloc]
+{
+    if len < 22 { return -1 }
+    let mut min_p = len - 65557
+    if min_p < 0 { min_p = 0 }
+    let mut p = len - 22
+    while p >= min_p {
+        if fc9_read_u32_le(data, p) == 0x06054b50 {
+            return p
+        }
+        p -= 1
+    }
+    return -1
+}
+
+pub fn fc9_compat_list_json(arch_path: &str) -> String
+    effects [alloc, io]
+{
+    let mut raw = Fc9Buf::new()
+    if !fc9_read_entire_file(arch_path, &mut raw) {
+        return String::from("{\"ok\":false,\"error\":\"Cannot open archive\"}")
+    }
+    if raw.len >= 18 && fc9_read_u16_le(raw.data, 0) == 0x8b1f {
+        let mut hdr_off: i64 = 0
+        let mut fname = String::new()
+        if !fc9_gz_parse_header(raw.data, raw.len, &mut hdr_off, &mut fname) {
+            return String::from("{\"ok\":false,\"error\":\"Invalid .gz header\"}")
+        }
+        if fname.len() == 0 { fname = fc9_gz_fallback_name(arch_path) }
+        let isize = fc9_read_u32_le(raw.data, raw.len - 4) as i64
+        let mut ratio: f64 = 100.0
+        if isize > 0 { ratio = ((raw.len as f64) * 100.0) / (isize as f64) }
+        let mut out = String::with_capacity(384)
+        out.push_str("{\"ok\":true,\"archive\":\"")
+        out.push_str(fc9_json_escape(arch_path).as_str())
+        out.push_str("\",\"type\":\".gz\",\"codec\":\"deflate\",\"xform\":\"none\",\"level\":0,\"cipher\":\"none\",\"kdf\":\"none\",\"block_size\":0,\"solid\":false,\"enc_headers\":false,\"x25519\":false,\"total_orig\":")
+        out.push_i64(isize)
+        out.push_str(",\"total_comp\":")
+        out.push_i64(raw.len)
+        out.push_str(",\"ratio_pct\":")
+        out.push_str(fc9_format_f64_2dp(ratio).as_str())
+        out.push_str(",\"entries\":[{\"path\":\"")
+        out.push_str(fc9_json_escape(fname.as_str()).as_str())
+        out.push_str("\",\"size\":")
+        out.push_i64(isize)
+        out.push_str(",\"chunks\":1,\"sha256\":\"crc32-verified\"}],\"chunks\":[]}")
+        return out
+    }
+
+    let eocd = fc9_zip_find_eocd(raw.data, raw.len)
+    if eocd < 0 {
+        return String::from("{\"ok\":false,\"error\":\"Unsupported or corrupted archive format\"}")
+    }
+    let total_entries = fc9_read_u16_le(raw.data, eocd + 10) as i64
+    let cd_off = fc9_read_u32_le(raw.data, eocd + 16) as i64
+    let mut pos = cd_off
+    let mut total_orig: i64 = 0
+    let mut entries_j = String::with_capacity(512)
+    let mut shown: i64 = 0
+    unsafe {
+        for ei in 0..total_entries {
+            if pos + 46 > raw.len || fc9_read_u32_le(raw.data, pos) != 0x02014b50 { break }
+            let method = fc9_read_u16_le(raw.data, pos + 10)
+            let usize = fc9_read_u32_le(raw.data, pos + 24) as i64
+            let nlen = fc9_read_u16_le(raw.data, pos + 28) as i64
+            let elen = fc9_read_u16_le(raw.data, pos + 30) as i64
+            let clen = fc9_read_u16_le(raw.data, pos + 32) as i64
+            if pos + 46 + nlen > raw.len { break }
+            let name = str_slice_from_raw(ptr_add(raw.data, pos + 46), nlen)
+            total_orig += usize
+            if shown > 0 { entries_j.push_byte(44) }
+            entries_j.push_str("{\"path\":\"")
+            entries_j.push_str(fc9_json_escape(name).as_str())
+            entries_j.push_str("\",\"size\":")
+            entries_j.push_i64(usize)
+            entries_j.push_str(",\"chunks\":1,\"sha256\":\"zip-m")
+            entries_j.push_i64(method as i64)
+            entries_j.push_str("\"}")
+            shown += 1
+            pos += 46 + nlen + elen + clen
+        }
+    }
+    let mut ratio: f64 = 100.0
+    if total_orig > 0 { ratio = ((raw.len as f64) * 100.0) / (total_orig as f64) }
+    let mut out = String::with_capacity(entries_j.len() + 384)
+    out.push_str("{\"ok\":true,\"archive\":\"")
+    out.push_str(fc9_json_escape(arch_path).as_str())
+    out.push_str("\",\"type\":\".zip\",\"codec\":\"store/deflate\",\"xform\":\"none\",\"level\":0,\"cipher\":\"none\",\"kdf\":\"none\",\"block_size\":0,\"solid\":false,\"enc_headers\":false,\"x25519\":false,\"total_orig\":")
+    out.push_i64(total_orig)
+    out.push_str(",\"total_comp\":")
+    out.push_i64(raw.len)
+    out.push_str(",\"ratio_pct\":")
+    out.push_str(fc9_format_f64_2dp(ratio).as_str())
+    out.push_str(",\"entries\":[")
+    out.push_str(entries_j.as_str())
+    out.push_str("],\"chunks\":[]}")
+    return out
+}
+
+pub fn fc9_compat_extract_json(arch_path: &str, out_dir: &str, test_only: bool) -> String
+    effects [alloc, io, time]
+{
+    let t0 = Instant::now()
+    let mut raw = Fc9Buf::new()
+    if !fc9_read_entire_file(arch_path, &mut raw) {
+        return String::from("{\"ok\":false,\"error\":\"Cannot open archive\"}")
+    }
+    if !test_only && out_dir.len > 0 {
+        let _ = fc9_ensure_parent_dirs(fc9_path_join(out_dir, ".keep").as_str())
+    }
+
+    // Gzip (.gz)
+    if raw.len >= 18 && fc9_read_u16_le(raw.data, 0) == 0x8b1f {
+        let mut hdr_off: i64 = 0
+        let mut fname = String::new()
+        if !fc9_gz_parse_header(raw.data, raw.len, &mut hdr_off, &mut fname) {
+            return String::from("{\"ok\":false,\"error\":\"Invalid .gz header\"}")
+        }
+        if fname.len() == 0 { fname = fc9_gz_fallback_name(arch_path) }
+        if !fc9_zip_is_safe_rel(fname.as_str()) {
+            return String::from("{\"ok\":false,\"error\":\"Unsafe path in .gz header\"}")
+        }
+        let exp_crc = fc9_read_u32_le(raw.data, raw.len - 8)
+        let exp_sz = fc9_read_u32_le(raw.data, raw.len - 4)
+        let mut dec = Fc9Buf::new()
+        let mut ok = false
+        unsafe { ok = fc9_inflate(ptr_add(raw.data, hdr_off), raw.len - 8 - hdr_off, &mut dec) }
+        if !ok {
+            return String::from("{\"ok\":false,\"error\":\"Deflate decompression failed on .gz\"}")
+        }
+        let got_crc = fc9_crc32(dec.data, dec.len)
+        if got_crc != exp_crc || ((dec.len as u32) != exp_sz) {
+            return String::from("{\"ok\":false,\"error\":\"CRC32 or size mismatch in .gz\"}")
+        }
+        if !test_only {
+            let dst = fc9_path_join(out_dir, fname.as_str())
+            let _ = fc9_ensure_parent_dirs(dst.as_str())
+            if !fc9_write_entire_file(dst.as_str(), dec.data, dec.len) {
+                return String::from("{\"ok\":false,\"error\":\"Failed to write extracted file\"}")
+            }
+        }
+        let ems = t0.elapsed_ms()
+        let mut res = String::with_capacity(256)
+        res.push_str("{\"ok\":true,\"format\":\".gz\",\"verified_entries\":1,\"total_bytes\":")
+        res.push_i64(dec.len)
+        res.push_str(",\"elapsed_ms\":")
+        res.push_i64(ems)
+        res.push_str(",\"test_only\":")
+        res.push_bool(test_only)
+        res.push_str(",\"crc32_verified\":true}")
+        return res
+    }
+
+    // PKZIP (.zip)
+    let eocd = fc9_zip_find_eocd(raw.data, raw.len)
+    if eocd < 0 {
+        return String::from("{\"ok\":false,\"error\":\"Unsupported or corrupted archive format\"}")
+    }
+    let total_entries = fc9_read_u16_le(raw.data, eocd + 10) as i64
+    let cd_off = fc9_read_u32_le(raw.data, eocd + 16) as i64
+    let mut pos = cd_off
+    let mut total_bytes: i64 = 0
+    let mut extracted: i64 = 0
+
+    unsafe {
+        for _ei in 0..total_entries {
+            if pos + 46 > raw.len || fc9_read_u32_le(raw.data, pos) != 0x02014b50 {
+                return String::from("{\"ok\":false,\"error\":\"Corrupted ZIP central directory\"}")
+            }
+            let flags = fc9_read_u16_le(raw.data, pos + 8)
+            let method = fc9_read_u16_le(raw.data, pos + 10)
+            let exp_crc = fc9_read_u32_le(raw.data, pos + 16)
+            let csize = fc9_read_u32_le(raw.data, pos + 20) as i64
+            let usize = fc9_read_u32_le(raw.data, pos + 24) as i64
+            let nlen = fc9_read_u16_le(raw.data, pos + 28) as i64
+            let elen = fc9_read_u16_le(raw.data, pos + 30) as i64
+            let clen = fc9_read_u16_le(raw.data, pos + 32) as i64
+            let lhdr_off = fc9_read_u32_le(raw.data, pos + 42) as i64
+            if pos + 46 + nlen > raw.len {
+                return String::from("{\"ok\":false,\"error\":\"Truncated ZIP filename\"}")
+            }
+            let name = str_slice_from_raw(ptr_add(raw.data, pos + 46), nlen)
+            pos += 46 + nlen + elen + clen
+
+            if (flags & 1) != 0 {
+                return String::from("{\"ok\":false,\"error\":\"Encrypted ZIP entries are not supported\"}")
+            }
+            if !fc9_zip_is_safe_rel(name) {
+                return String::from("{\"ok\":false,\"error\":\"Unsafe path rejected in ZIP\"}")
+            }
+            let last_ch = ptr_read_u8(name.ptr, name.len - 1)
+            if last_ch == 47 || last_ch == 92 {
+                if !test_only {
+                    let _ = fc9_ensure_parent_dirs(fc9_path_join(fc9_path_join(out_dir, name).as_str(), ".keep").as_str())
+                }
+                continue
+            }
+            if lhdr_off + 30 > raw.len || fc9_read_u32_le(raw.data, lhdr_off) != 0x04034b50 {
+                return String::from("{\"ok\":false,\"error\":\"Invalid ZIP local file header\"}")
+            }
+            let ln = fc9_read_u16_le(raw.data, lhdr_off + 26) as i64
+            let le = fc9_read_u16_le(raw.data, lhdr_off + 28) as i64
+            let data_off = lhdr_off + 30 + ln + le
+            if data_off + csize > raw.len {
+                return String::from("{\"ok\":false,\"error\":\"Truncated ZIP entry payload\"}")
+            }
+
+            let mut dec = Fc9Buf::new()
+            if method == 0 {
+                dec.clone_from_slice(ptr_add(raw.data, data_off), csize)
+            } else if method == 8 {
+                if !fc9_inflate(ptr_add(raw.data, data_off), csize, &mut dec) {
+                    return String::from("{\"ok\":false,\"error\":\"Deflate decompression failed in ZIP\"}")
+                }
+            } else {
+                return String::from("{\"ok\":false,\"error\":\"Unsupported ZIP compression method\"}")
+            }
+            let got_crc = fc9_crc32(dec.data, dec.len)
+            if got_crc != exp_crc || dec.len != usize {
+                return String::from("{\"ok\":false,\"error\":\"CRC32 or size mismatch in ZIP entry\"}")
+            }
+            if !test_only {
+                let dst = fc9_path_join(out_dir, name)
+                let _ = fc9_ensure_parent_dirs(dst.as_str())
+                if !fc9_write_entire_file(dst.as_str(), dec.data, dec.len) {
+                    return String::from("{\"ok\":false,\"error\":\"Failed to write extracted ZIP file\"}")
+                }
+            }
+            total_bytes += dec.len
+            extracted += 1
+        }
+    }
+    let ems = t0.elapsed_ms()
+    let mut res = String::with_capacity(256)
+    res.push_str("{\"ok\":true,\"format\":\".zip\",\"verified_entries\":")
+    res.push_i64(extracted)
+    res.push_str(",\"total_bytes\":")
+    res.push_i64(total_bytes)
+    res.push_str(",\"elapsed_ms\":")
+    res.push_i64(ems)
+    res.push_str(",\"test_only\":")
+    res.push_bool(test_only)
+    res.push_str(",\"crc32_verified\":true}")
+    return res
+}

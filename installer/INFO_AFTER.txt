@@ -1,0 +1,25 @@
+FEFCON9000 v3.0.0 has been installed!
+
+QUICK LINKS
+  Author Website: http://frankforrester.com
+  GitHub Profile: https://github.com/ciphersson
+  FEF9 Language:  https://github.com/ciphersson/FEF9
+
+GETTING STARTED
+  - GUI App: Launch "FEFCON9000 GUI" from the Start Menu or Desktop shortcut.
+    Tick "Use GPU for large jobs" in Regular or Advanced Mode to enable the
+    OpenCL 1.2 fused VRAM pipeline (automatic CPU AVX2 fallback if unavailable).
+  - CLI Tool: Open a new terminal (if added to PATH) and run:
+      fefcon9000 help
+      fefcon9000 selftest
+      fefcon9000 a -mstream -mmt=6 fast.feff big_folder
+      fefcon9000 a -mx=7 --dedup --recovery=15 model.fefAI weights.safetensors
+      fefcon9000 search rag.fefAI "query phrase"
+      fefcon9000 repair damaged.fefX -orepaired.fefX
+      fefcon9000 gpu-bench
+  - AI / MCP Server (stdio JSON-RPC 2.0, 7 tools):
+      fefcon9000 mcp
+  - Technical Report (Layman's Guide + Academic Paper):
+      See docs\FEFCON9000_Technical_Report.pdf
+
+Thank you for trying FEFCON9000 v3.0.0 (100% Pure FEF9, MIT License).

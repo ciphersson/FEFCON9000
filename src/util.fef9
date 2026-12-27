@@ -1,0 +1,1001 @@
+// FEFCON9000 - Core Utilities, Byte Buffer, Endian Helpers, File I/O & JSON Helpers
+// Written 100% in FEF9 (https://github.com/ciphersson/FEF9)
+// Author: Frank Forrester (http://frankforrester.com) | MIT License
+// All symbols prefixed with fc9_/Fc9/FC9_ to avoid any conflict with FEF9 std::*
+
+pub struct Fc9Buf {
+    pub data: ptr,
+    pub len: i64,
+    pub cap: i64
+}
+
+impl Fc9Buf {
+    pub fn new() -> Fc9Buf
+        effects [no_alloc]
+    {
+        return Fc9Buf { data: u64_to_ptr(0), len: 0, cap: 0 }
+    }
+
+    pub fn with_capacity(cap: i64) -> Fc9Buf
+        effects [alloc]
+    {
+        let mut c = cap
+        if c < 16 { c = 16 }
+        let p = alloc_bytes(c)
+        fc9_zero_bytes(p, c)
+        return Fc9Buf { data: p, len: 0, cap: c }
+    }
+
+    pub fn reserve(&mut self, extra: i64)
+        effects [alloc]
+    {
+        if extra <= 0 { return }
+        let need = self.len + extra
+        if need <= self.cap { return }
+        let mut new_cap = self.cap * 2
+        if new_cap < 32 { new_cap = 32 }
+        while new_cap < need {
+            new_cap = new_cap * 2
+        }
+        let nb = alloc_bytes(new_cap)
+        unsafe {
+            if self.len > 0 && self.cap > 0 {
+                memcpy_bytes(nb, self.data, self.len)
+            }
+            if self.cap > 0 {
+                free_bytes(self.data)
+            }
+        }
+        self.data = nb
+        self.cap = new_cap
+    }
+
+    pub fn clear(&mut self)
+        effects [no_alloc]
+    {
+        self.len = 0
+    }
+
+    pub fn resize_zero(&mut self, new_len: i64)
+        effects [alloc]
+    {
+        if new_len <= 0 {
+            self.len = 0
+            return
+        }
+        if new_len > self.cap {
+            self.reserve(new_len - self.len)
+        }
+        if new_len > self.len {
+            unsafe {
+                fc9_zero_bytes(ptr_add(self.data, self.len), new_len - self.len)
+            }
+        }
+        self.len = new_len
+    }
+
+    pub fn push_u8(&mut self, b: u8)
+        effects [alloc]
+    {
+        self.reserve(1)
+        unsafe {
+            ptr_write_u8(self.data, self.len, b)
+        }
+        self.len += 1
+    }
+
+    pub fn push_u16_le(&mut self, v: u16)
+        effects [alloc]
+    {
+        self.reserve(2)
+        fc9_write_u16_le(self.data, self.len, v)
+        self.len += 2
+    }
+
+    pub fn push_u32_le(&mut self, v: u32)
+        effects [alloc]
+    {
+        self.reserve(4)
+        fc9_write_u32_le(self.data, self.len, v)
+        self.len += 4
+    }
+
+    pub fn push_u64_le(&mut self, v: u64)
+        effects [alloc]
+    {
+        self.reserve(8)
+        fc9_write_u64_le(self.data, self.len, v)
+        self.len += 8
+    }
+
+    pub fn push_varint(&mut self, val: u64)
+        effects [alloc]
+    {
+        let mut x = val
+        loop {
+            let low = (x & 0x7f) as u8
+            x = x >> 7
+            if x == 0 {
+                self.push_u8(low)
+                break
+            }
+            self.push_u8(low | 0x80)
+        }
+    }
+
+    pub fn push_bytes(&mut self, src: ptr, n: i64)
+        effects [alloc]
+    {
+        if n <= 0 { return }
+        self.reserve(n)
+        unsafe {
+            memcpy_bytes(ptr_add(self.data, self.len), src, n)
+        }
+        self.len += n
+    }
+
+    pub fn push_zeros(&mut self, n: i64)
+        effects [alloc]
+    {
+        if n <= 0 { return }
+        self.reserve(n)
+        unsafe {
+            fc9_zero_bytes(ptr_add(self.data, self.len), n)
+        }
+        self.len += n
+    }
+
+    pub fn push_str(&mut self, s: &str)
+        effects [alloc]
+    {
+        if s.len <= 0 { return }
+        self.push_bytes(s.ptr, s.len)
+    }
+
+    pub fn at(&self, idx: i64) -> u8
+        effects [no_alloc]
+    {
+        unsafe {
+            return ptr_read_u8(self.data, idx)
+        }
+    }
+
+    pub fn set(&mut self, idx: i64, val: u8)
+        effects [no_alloc]
+    {
+        unsafe {
+            ptr_write_u8(self.data, idx, val)
+        }
+    }
+
+    pub fn clone_from_slice(&mut self, src: ptr, n: i64)
+        effects [alloc]
+    {
+        self.clear()
+        self.push_bytes(src, n)
+    }
+
+    pub fn to_string_copy(&self) -> String
+        effects [alloc]
+    {
+        if self.len <= 0 { return String::new() }
+        unsafe {
+            return String::from(str_slice_from_raw(self.data, self.len))
+        }
+    }
+}
+
+impl Drop for Fc9Buf {
+    pub fn drop(&mut self)
+        effects [alloc]
+    {
+        if self.cap > 0 {
+            unsafe {
+                free_bytes(self.data)
+            }
+            self.data = u64_to_ptr(0)
+            self.len = 0
+            self.cap = 0
+        }
+    }
+}
+
+pub fn fc9_zero_bytes(p: ptr, n: i64)
+    effects [no_alloc]
+{
+    if n <= 0 { return }
+    unsafe {
+        let mut i: i64 = 0
+        while i < n {
+            ptr_write_u8(p, i, 0)
+            i += 1
+        }
+    }
+}
+
+pub fn fc9_copy_bytes(dst: ptr, src: ptr, n: i64)
+    effects [no_alloc]
+{
+    if n <= 0 { return }
+    unsafe {
+        memcpy_bytes(dst, src, n)
+    }
+}
+
+pub fn fc9_rotr32(x: u32, n: u32) -> u32
+    effects [no_alloc]
+{
+    if n == 0 { return x }
+    return (x >> n) | (x << (32 - n))
+}
+
+pub fn fc9_rotl32(x: u32, n: u32) -> u32
+    effects [no_alloc]
+{
+    if n == 0 { return x }
+    return (x << n) | (x >> (32 - n))
+}
+
+pub fn fc9_rotr64(x: u64, n: u64) -> u64
+    effects [no_alloc]
+{
+    if n == 0 { return x }
+    return (x >> n) | (x << (64 - n))
+}
+
+pub fn fc9_rotl64(x: u64, n: u64) -> u64
+    effects [no_alloc]
+{
+    if n == 0 { return x }
+    return (x << n) | (x >> (64 - n))
+}
+
+pub fn fc9_read_u16_le(p: ptr, off: i64) -> u16
+    effects [no_alloc]
+{
+    unsafe {
+        let b0 = ptr_read_u8(p, off) as u16
+        let b1 = ptr_read_u8(p, off + 1) as u16
+        return b0 | (b1 << 8)
+    }
+}
+
+pub fn fc9_write_u16_le(p: ptr, off: i64, v: u16)
+    effects [no_alloc]
+{
+    unsafe {
+        ptr_write_u8(p, off, (v & 0xff) as u8)
+        ptr_write_u8(p, off + 1, ((v >> 8) & 0xff) as u8)
+    }
+}
+
+pub fn fc9_read_u32_le(p: ptr, off: i64) -> u32
+    effects [no_alloc]
+{
+    unsafe {
+        let b0 = ptr_read_u8(p, off) as u32
+        let b1 = ptr_read_u8(p, off + 1) as u32
+        let b2 = ptr_read_u8(p, off + 2) as u32
+        let b3 = ptr_read_u8(p, off + 3) as u32
+        return b0 | (b1 << 8) | (b2 << 16) | (b3 << 24)
+    }
+}
+
+pub fn fc9_write_u32_le(p: ptr, off: i64, v: u32)
+    effects [no_alloc]
+{
+    unsafe {
+        ptr_write_u8(p, off, (v & 0xff) as u8)
+        ptr_write_u8(p, off + 1, ((v >> 8) & 0xff) as u8)
+        ptr_write_u8(p, off + 2, ((v >> 16) & 0xff) as u8)
+        ptr_write_u8(p, off + 3, ((v >> 24) & 0xff) as u8)
+    }
+}
+
+pub fn fc9_read_u64_le(p: ptr, off: i64) -> u64
+    effects [no_alloc]
+{
+    let lo = fc9_read_u32_le(p, off) as u64
+    let hi = fc9_read_u32_le(p, off + 4) as u64
+    return lo | (hi << 32)
+}
+
+pub fn fc9_write_u64_le(p: ptr, off: i64, v: u64)
+    effects [no_alloc]
+{
+    fc9_write_u32_le(p, off, (v & 0xffffffff) as u32)
+    fc9_write_u32_le(p, off + 4, ((v >> 32) & 0xffffffff) as u32)
+}
+
+pub fn fc9_read_u32_be(p: ptr, off: i64) -> u32
+    effects [no_alloc]
+{
+    unsafe {
+        let b0 = ptr_read_u8(p, off) as u32
+        let b1 = ptr_read_u8(p, off + 1) as u32
+        let b2 = ptr_read_u8(p, off + 2) as u32
+        let b3 = ptr_read_u8(p, off + 3) as u32
+        return (b0 << 24) | (b1 << 16) | (b2 << 8) | b3
+    }
+}
+
+pub fn fc9_write_u32_be(p: ptr, off: i64, v: u32)
+    effects [no_alloc]
+{
+    unsafe {
+        ptr_write_u8(p, off, ((v >> 24) & 0xff) as u8)
+        ptr_write_u8(p, off + 1, ((v >> 16) & 0xff) as u8)
+        ptr_write_u8(p, off + 2, ((v >> 8) & 0xff) as u8)
+        ptr_write_u8(p, off + 3, (v & 0xff) as u8)
+    }
+}
+
+pub fn fc9_read_u64_be(p: ptr, off: i64) -> u64
+    effects [no_alloc]
+{
+    let hi = fc9_read_u32_be(p, off) as u64
+    let lo = fc9_read_u32_be(p, off + 4) as u64
+    return (hi << 32) | lo
+}
+
+pub fn fc9_write_u64_be(p: ptr, off: i64, v: u64)
+    effects [no_alloc]
+{
+    fc9_write_u32_be(p, off, ((v >> 32) & 0xffffffff) as u32)
+    fc9_write_u32_be(p, off + 4, (v & 0xffffffff) as u32)
+}
+
+pub fn fc9_read_varint(p: ptr, pos: &mut i64, end: i64) -> u64
+    effects [no_alloc]
+{
+    let mut res: u64 = 0
+    let mut shift: u64 = 0
+    unsafe {
+        while *pos < end {
+            let b = ptr_read_u8(p, *pos) as u64
+            *pos += 1
+            res = res | ((b & 0x7f) << shift)
+            if (b & 0x80) == 0 {
+                return res
+            }
+            shift += 7
+            if shift >= 64 {
+                return res
+            }
+        }
+    }
+    return res
+}
+
+pub fn fc9_hex_to_bytes(hex: &str, out: ptr, max_bytes: i64) -> i64
+    effects [no_alloc]
+{
+    let mut n: i64 = 0
+    let mut i: i64 = 0
+    unsafe {
+        while i + 1 < hex.len && n < max_bytes {
+            let c0 = ptr_read_u8(hex.ptr, i)
+            let c1 = ptr_read_u8(hex.ptr, i + 1)
+            let v0 = fc9_hex_nibble(c0)
+            let v1 = fc9_hex_nibble(c1)
+            if v0 < 0 || v1 < 0 { break }
+            ptr_write_u8(out, n, ((v0 << 4) | v1) as u8)
+            n += 1
+            i += 2
+        }
+    }
+    return n
+}
+
+fn fc9_hex_nibble(c: u8) -> i32
+    effects [no_alloc]
+{
+    if c >= 48 && c <= 57 { return (c - 48) as i32 }
+    if c >= 65 && c <= 70 { return (c - 55) as i32 }
+    if c >= 97 && c <= 102 { return (c - 87) as i32 }
+    return -1
+}
+
+pub fn fc9_u32_to_hex(v: u32) -> String
+    effects [alloc]
+{
+    let mut b: u8[4] = [0; 4]
+    unsafe {
+        fc9_write_u32_be(&mut b[0], 0, v)
+        return bytes_to_hex(&mut b[0], 4)
+    }
+}
+
+pub fn fc9_u64_to_hex(v: u64) -> String
+    effects [alloc]
+{
+    let mut b: u8[8] = [0; 8]
+    unsafe {
+        fc9_write_u64_be(&mut b[0], 0, v)
+        return bytes_to_hex(&mut b[0], 8)
+    }
+}
+
+pub fn fc9_str_eq(a: &str, b: &str) -> bool
+    effects [no_alloc]
+{
+    if a.len != b.len { return false }
+    if a.len == 0 { return true }
+    let mut rc: i32 = 0
+    unsafe {
+        rc = memcmp_bytes(a.ptr, b.ptr, a.len)
+    }
+    return rc == 0
+}
+
+pub fn fc9_str_starts_with(s: &str, prefix: &str) -> bool
+    effects [no_alloc]
+{
+    if prefix.len > s.len { return false }
+    if prefix.len == 0 { return true }
+    let mut rc: i32 = 0
+    unsafe {
+        rc = memcmp_bytes(s.ptr, prefix.ptr, prefix.len)
+    }
+    return rc == 0
+}
+
+pub fn fc9_str_ends_with(s: &str, suffix: &str) -> bool
+    effects [no_alloc]
+{
+    if suffix.len > s.len { return false }
+    if suffix.len == 0 { return true }
+    let off = s.len - suffix.len
+    let mut rc: i32 = 0
+    unsafe {
+        rc = memcmp_bytes(ptr_add(s.ptr, off), suffix.ptr, suffix.len)
+    }
+    return rc == 0
+}
+
+pub fn fc9_to_lower_ascii(s: &str) -> String
+    effects [alloc]
+{
+    let mut out = String::with_capacity(s.len)
+    unsafe {
+        for i in 0..s.len {
+            let mut b = ptr_read_u8(s.ptr, i)
+            if b >= 65 && b <= 90 {
+                b = b + 32
+            }
+            out.push_byte(b)
+        }
+    }
+    return out
+}
+
+pub fn fc9_str_substr(s: &str, start: i64, end: i64) -> String
+    effects [alloc]
+{
+    let mut a = start
+    let mut b = end
+    if a < 0 { a = 0 }
+    if b > s.len { b = s.len }
+    if b <= a { return String::new() }
+    unsafe {
+        return String::from(str_slice_from_raw(ptr_add(s.ptr, a), b - a))
+    }
+}
+
+pub fn fc9_str_find(hay: &str, needle: &str) -> i64
+    effects [no_alloc]
+{
+    if needle.len <= 0 || needle.len > hay.len { return -1 }
+    let lim = hay.len - needle.len
+    unsafe {
+        let first = ptr_read_u8(needle.ptr, 0)
+        let mut i: i64 = 0
+        while i <= lim {
+            if ptr_read_u8(hay.ptr, i) == first {
+                let mut ok = true
+                let mut j: i64 = 1
+                while j < needle.len {
+                    if ptr_read_u8(hay.ptr, i + j) != ptr_read_u8(needle.ptr, j) {
+                        ok = false
+                        break
+                    }
+                    j += 1
+                }
+                if ok { return i }
+            }
+            i += 1
+        }
+    }
+    return -1
+}
+
+pub fn fc9_parse_i64(s: &str, default_val: i64) -> i64
+    effects [no_alloc]
+{
+    if s.len == 0 { return default_val }
+    let mut i: i64 = 0
+    unsafe {
+        while i < s.len && (ptr_read_u8(s.ptr, i) == 32 || ptr_read_u8(s.ptr, i) == 9) {
+            i += 1
+        }
+        if i >= s.len { return default_val }
+        let mut neg = false
+        let c0 = ptr_read_u8(s.ptr, i)
+        if c0 == 45 {
+            neg = true
+            i += 1
+        } else if c0 == 43 {
+            i += 1
+        }
+        let mut any = false
+        let mut acc: i64 = 0
+        while i < s.len {
+            let b = ptr_read_u8(s.ptr, i)
+            if b < 48 || b > 57 { break }
+            any = true
+            acc = acc * 10 + ((b - 48) as i64)
+            i += 1
+        }
+        if !any { return default_val }
+        if neg { return 0 - acc }
+        return acc
+    }
+}
+
+pub fn fc9_json_escape(s: &str) -> String
+    effects [alloc]
+{
+    let mut out = String::with_capacity(s.len + 8)
+    let hex = "0123456789abcdef"
+    unsafe {
+        for i in 0..s.len {
+            let b = ptr_read_u8(s.ptr, i)
+            if b == 34 {
+                out.push_str("\\\"")
+            } else if b == 92 {
+                out.push_str("\\\\")
+            } else if b == 10 {
+                out.push_str("\\n")
+            } else if b == 13 {
+                out.push_str("\\r")
+            } else if b == 9 {
+                out.push_str("\\t")
+            } else if b < 32 {
+                out.push_str("\\u00")
+                out.push_byte(ptr_read_u8(hex, ((b >> 4) & 15) as i64))
+                out.push_byte(ptr_read_u8(hex, (b & 15) as i64))
+            } else {
+                out.push_byte(b)
+            }
+        }
+    }
+    return out
+}
+
+fn fc9_json_find_key_value_start(json: &str, key: &str) -> i64
+    effects [alloc]
+{
+    let mut pat = String::with_capacity(key.len + 4)
+    pat.push_byte(34)
+    pat.push_str(key)
+    pat.push_byte(34)
+    let idx = fc9_str_find(json, pat.as_str())
+    if idx < 0 { return -1 }
+    let mut p = idx + pat.len
+    unsafe {
+        while p < json.len {
+            let b = ptr_read_u8(json.ptr, p)
+            if b == 32 || b == 9 || b == 10 || b == 13 {
+                p += 1
+            } else {
+                break
+            }
+        }
+        if p >= json.len || ptr_read_u8(json.ptr, p) != 58 {
+            return -1
+        }
+        p += 1
+        while p < json.len {
+            let b = ptr_read_u8(json.ptr, p)
+            if b == 32 || b == 9 || b == 10 || b == 13 {
+                p += 1
+            } else {
+                break
+            }
+        }
+    }
+    return p
+}
+
+pub fn fc9_json_extract_str(json: &str, key: &str) -> String
+    effects [alloc]
+{
+    let p0 = fc9_json_find_key_value_start(json, key)
+    if p0 < 0 { return String::new() }
+    let mut p = p0
+    let mut out = String::new()
+    unsafe {
+        if p >= json.len || ptr_read_u8(json.ptr, p) != 34 {
+            return out
+        }
+        p += 1
+        while p < json.len {
+            let b = ptr_read_u8(json.ptr, p)
+            if b == 34 { break }
+            if b == 92 && p + 1 < json.len {
+                p += 1
+                let e = ptr_read_u8(json.ptr, p)
+                if e == 110 {
+                    out.push_byte(10)
+                } else if e == 114 {
+                    out.push_byte(13)
+                } else if e == 116 {
+                    out.push_byte(9)
+                } else if e == 34 {
+                    out.push_byte(34)
+                } else if e == 92 {
+                    out.push_byte(92)
+                } else if e == 47 {
+                    out.push_byte(47)
+                } else {
+                    out.push_byte(e)
+                }
+            } else {
+                out.push_byte(b)
+            }
+            p += 1
+        }
+    }
+    return out
+}
+
+pub fn fc9_json_extract_i64(json: &str, key: &str, default_val: i64) -> i64
+    effects [alloc]
+{
+    let p = fc9_json_find_key_value_start(json, key)
+    if p < 0 { return default_val }
+    unsafe {
+        let sl = str_slice_from_raw(ptr_add(json.ptr, p), json.len - p)
+        return fc9_parse_i64(sl, default_val)
+    }
+}
+
+pub fn fc9_json_extract_bool(json: &str, key: &str, default_val: bool) -> bool
+    effects [alloc]
+{
+    let p = fc9_json_find_key_value_start(json, key)
+    if p < 0 { return default_val }
+    unsafe {
+        let sl = str_slice_from_raw(ptr_add(json.ptr, p), json.len - p)
+        if fc9_str_starts_with(sl, "true") { return true }
+        if fc9_str_starts_with(sl, "false") { return false }
+    }
+    return default_val
+}
+
+pub fn fc9_url_decode(s: &str) -> String
+    effects [alloc]
+{
+    let mut out = String::with_capacity(s.len)
+    let mut i: i64 = 0
+    unsafe {
+        while i < s.len {
+            let b = ptr_read_u8(s.ptr, i)
+            if b == 43 {
+                out.push_byte(32)
+                i += 1
+            } else if b == 37 && i + 2 < s.len {
+                let h0 = fc9_hex_nibble(ptr_read_u8(s.ptr, i + 1))
+                let h1 = fc9_hex_nibble(ptr_read_u8(s.ptr, i + 2))
+                if h0 >= 0 && h1 >= 0 {
+                    out.push_byte(((h0 << 4) | h1) as u8)
+                    i += 3
+                } else {
+                    out.push_byte(b)
+                    i += 1
+                }
+            } else {
+                out.push_byte(b)
+                i += 1
+            }
+        }
+    }
+    return out
+}
+
+pub fn fc9_read_entire_file(path: &str, out: &mut Fc9Buf) -> bool
+    effects [alloc, io]
+{
+    out.clear()
+    let f_res = File::open(path)
+    let mut f = match f_res {
+        Ok(file) => file,
+        Err(_) => { return false },
+    }
+    let tmp = alloc_bytes(65536)
+    loop {
+        let n = f.read(tmp, 65536)
+        if n <= 0 { break }
+        out.push_bytes(tmp, n)
+    }
+    unsafe { free_bytes(tmp) }
+    f.close()
+    return true
+}
+
+pub fn fc9_write_entire_file(path: &str, data: ptr, len: i64) -> bool
+    effects [alloc, io]
+{
+    let _ = fc9_ensure_parent_dirs(path)
+    let f_res = File::create(path)
+    let mut f = match f_res {
+        Ok(file) => file,
+        Err(_) => { return false },
+    }
+    let mut off: i64 = 0
+    let mut written: i64 = 0
+    while off < len {
+        let mut take = len - off
+        if take > 65536 { take = 65536 }
+        unsafe {
+            written = f.write(ptr_add(data, off), take)
+        }
+        if written <= 0 {
+            f.close()
+            return false
+        }
+        off += written
+    }
+    let _ = f.flush()
+    f.close()
+    return true
+}
+
+pub fn fc9_format_f64_2dp(val: f64) -> String
+    effects [alloc]
+{
+    let mut out = String::with_capacity(24)
+    let mut v = val
+    if v < 0.0 {
+        out.push_byte(45)
+        v = 0.0 - v
+    }
+    let scaled = (v * 100.0 + 0.5) as i64
+    let whole = scaled / 100
+    let frac = scaled % 100
+    out.push_i64(whole)
+    out.push_byte(46)
+    if frac < 10 {
+        out.push_byte(48)
+    }
+    out.push_i64(frac)
+    return out
+}
+
+pub fn fc9_format_size(bytes: i64) -> String
+    effects [alloc]
+{
+    if bytes < 1024 {
+        let mut s = String::new()
+        s.push_i64(bytes)
+        s.push_str(" B")
+        return s
+    }
+    if bytes < 1048576 {
+        let mut s = fc9_format_f64_2dp((bytes as f64) / 1024.0)
+        s.push_str(" KB")
+        return s
+    }
+    if bytes < 1073741824 {
+        let mut s = fc9_format_f64_2dp((bytes as f64) / 1048576.0)
+        s.push_str(" MB")
+        return s
+    }
+    let mut s = fc9_format_f64_2dp((bytes as f64) / 1073741824.0)
+    s.push_str(" GB")
+    return s
+}
+
+pub fn fc9_print_i64_inline(val: i64)
+    effects [alloc, io]
+{
+    let mut s = String::with_capacity(24)
+    s.push_i64(val)
+    print_str_slice(s.as_str())
+}
+
+pub fn fc9_path_basename(path: &str) -> String
+    effects [alloc]
+{
+    let mut last: i64 = -1
+    unsafe {
+        for i in 0..path.len {
+            let b = ptr_read_u8(path.ptr, i)
+            if b == 47 || b == 92 {
+                last = i
+            }
+        }
+    }
+    if last < 0 {
+        return String::from(path)
+    }
+    return fc9_str_substr(path, last + 1, path.len)
+}
+
+pub fn fc9_path_dirname(path: &str) -> String
+    effects [alloc]
+{
+    let mut last: i64 = -1
+    unsafe {
+        for i in 0..path.len {
+            let b = ptr_read_u8(path.ptr, i)
+            if b == 47 || b == 92 {
+                last = i
+            }
+        }
+    }
+    if last < 0 {
+        return String::new()
+    }
+    if last == 0 {
+        return String::from("/")
+    }
+    return fc9_str_substr(path, 0, last)
+}
+
+pub fn fc9_path_join(base: &str, name: &str) -> String
+    effects [alloc]
+{
+    if base.len == 0 { return String::from(name) }
+    if name.len == 0 { return String::from(base) }
+    let mut out = String::from(base)
+    let mut last: u8 = 0
+    unsafe {
+        last = ptr_read_u8(base.ptr, base.len - 1)
+    }
+    if last != 47 && last != 92 {
+        out.push_byte(47)
+    }
+    out.push_str(name)
+    return out
+}
+
+pub fn fc9_path_ext_lower(path: &str) -> String
+    effects [alloc]
+{
+    let mut dot: i64 = -1
+    unsafe {
+        for i in 0..path.len {
+            let b = ptr_read_u8(path.ptr, i)
+            if b == 46 {
+                dot = i
+            } else if b == 47 || b == 92 {
+                dot = -1
+            }
+        }
+    }
+    if dot < 0 { return String::new() }
+    let ext = fc9_str_substr(path, dot, path.len)
+    return fc9_to_lower_ascii(ext.as_str())
+}
+
+pub fn fc9_ensure_parent_dirs(path: &str) -> bool
+    effects [alloc, io]
+{
+    let mut i: i64 = 0
+    unsafe {
+        while i < path.len {
+            let b = ptr_read_u8(path.ptr, i)
+            if (b == 47 || b == 92) && i > 0 {
+                let prev = ptr_read_u8(path.ptr, i - 1)
+                if prev != 58 {
+                    let sub = fc9_str_substr(path, 0, i)
+                    if sub.len > 0 && !exists(sub.as_str()) {
+                        let _ = create_dir(sub.as_str())
+                    }
+                }
+            }
+            i += 1
+        }
+    }
+    return true
+}
+
+pub fn fc9_collect_files_recursive(path: &str, root_len: i64, out_full: &mut Vec<String>, out_rel: &mut Vec<String>)
+    effects [alloc, io]
+{
+    if is_dir(path) {
+        let mut entries = read_dir(path)
+        loop {
+            let name_opt = entries.pop()
+            let name = match name_opt {
+                Some(s) => s,
+                None => { break },
+            }
+            if fc9_str_eq(name.as_str(), ".") || fc9_str_eq(name.as_str(), "..") {
+                continue
+            }
+            let child = fc9_path_join(path, name.as_str())
+            fc9_collect_files_recursive(child.as_str(), root_len, out_full, out_rel)
+        }
+    } else if exists(path) {
+        let full = String::from(path)
+        let mut rel = String::new()
+        if root_len > 0 && root_len < path.len {
+            rel = fc9_str_substr(path, root_len, path.len)
+        } else {
+            rel = fc9_path_basename(path)
+        }
+        // Normalize backslashes to forward slashes in archive entry paths
+        let mut norm = String::with_capacity(rel.len)
+        unsafe {
+            for i in 0..rel.len {
+                let b = ptr_read_u8(rel.data, i)
+                if b == 92 {
+                    norm.push_byte(47)
+                } else {
+                    norm.push_byte(b)
+                }
+            }
+        }
+        out_full.push(full)
+        out_rel.push(norm)
+    }
+}
+
+pub fn fc9_entropy_estimate(data: ptr, len: i64) -> f64
+    effects [no_alloc]
+{
+    if len <= 0 { return 0.0 }
+    let mut freq: i64[256] = [0; 256]
+    let mut sampled: i64 = 0
+    unsafe {
+        if len <= 12288 {
+            for i in 0..len {
+                let b = ptr_read_u8(data, i) as i64
+                freq[b] += 1
+            }
+            sampled = len
+        } else {
+            // Sample 3 windows of 4 KB (start, middle, end) to avoid false incompressible classification
+            let win: i64 = 4096
+            let mid = (len - win) / 2
+            let tail = len - win
+            for i in 0..win {
+                freq[ptr_read_u8(data, i) as i64] += 1
+                freq[ptr_read_u8(data, mid + i) as i64] += 1
+                freq[ptr_read_u8(data, tail + i) as i64] += 1
+            }
+            sampled = win * 3
+        }
+    }
+    let inv = 1.0 / (sampled as f64)
+    let mut ent: f64 = 0.0
+    for i in 0..256 {
+        if freq[i] > 0 {
+            let p = (freq[i] as f64) * inv
+            ent = ent - p * fc9_approx_log2(p)
+        }
+    }
+    return ent
+}
+
+fn fc9_approx_log2(x: f64) -> f64
+    effects [no_alloc]
+{
+    if x <= 0.0 { return -32.0 }
+    let mut v = x
+    let mut exp: f64 = 0.0
+    while v < 0.70710678 {
+        v = v * 2.0
+        exp = exp - 1.0
+    }
+    while v > 1.41421356 {
+        v = v * 0.5
+        exp = exp + 1.0
+    }
+    let t = (v - 1.0) / (v + 1.0)
+    let t2 = t * t
+    let ln = 2.0 * t * (1.0 + t2 * (0.333333333 + t2 * (0.2 + t2 * 0.142857143)))
+    return exp + ln * 1.4426950408889634
+}

@@ -1,0 +1,193 @@
+// FEFCON9000 v2.0 - 4-Way Interleaved 32-Bit rANS Entropy Coder (Pure FEF9)
+// M = 4096 (12-bit quantized probabilities), byte renormalization (RANS_L = 1 << 23)
+// Exact overflow-free u32 arithmetic: x_max = 524288 * freq[s] (<= 2^31)
+// Four independent state lanes (s0..s3) unlock LLVM-O3 instruction-level parallelism.
+
+const FC9_RANS_L: u32 = 8388608
+const FC9_RANS_M: i64 = 4096
+
+fn fc9_rans_normalize(raw_counts: *mut u64, total: i64, out_freq: *mut u32)
+    effects [no_alloc]
+{
+    unsafe {
+        let mut sum: i64 = 0
+        let mut max_s: i64 = 0
+        let mut max_f: i64 = 0
+        for s in 0..256 {
+            let c = ptr_read_u64(raw_counts, s) as i64
+            if c == 0 {
+                ptr_write_u32(out_freq, s, 0)
+            } else {
+                let mut f = (c * FC9_RANS_M) / total
+                if f < 1 { f = 1 }
+                ptr_write_u32(out_freq, s, f as u32)
+                sum += f
+                if f > max_f {
+                    max_f = f
+                    max_s = s
+                }
+            }
+        }
+        // Adjust largest symbol(s) so sum == 4096 exactly
+        while sum > FC9_RANS_M {
+            let mut best_s: i64 = -1
+            let mut best_f: i64 = 1
+            for s in 0..256 {
+                let f = ptr_read_u32(out_freq, s) as i64
+                if f > best_f {
+                    best_f = f
+                    best_s = s
+                }
+            }
+            if best_s < 0 { break }
+            let mut cut = sum - FC9_RANS_M
+            let room = best_f - 1
+            if cut > room { cut = room }
+            ptr_write_u32(out_freq, best_s, (best_f - cut) as u32)
+            sum -= cut
+        }
+        if sum < FC9_RANS_M {
+            let cur = ptr_read_u32(out_freq, max_s) as i64
+            ptr_write_u32(out_freq, max_s, (cur + (FC9_RANS_M - sum)) as u32)
+        }
+    }
+}
+
+pub fn fc9_rans_encode(inp: ptr, len: i64, out: &mut Fc9Buf)
+    effects [alloc]
+{
+    out.clear()
+    if len <= 0 { return }
+
+    let mut counts: u64[256] = [0; 256]
+    let mut freq: u32[256] = [0; 256]
+    let mut cum: u32[257] = [0; 257]
+    unsafe {
+        for i in 0..len {
+            let b = ptr_read_u8(inp, i) as i64
+            counts[b] += 1
+        }
+        fc9_rans_normalize(&mut counts[0], len, &mut freq[0])
+    }
+    let mut nz: i64 = 0
+    for s in 0..256 {
+        cum[s + 1] = cum[s] + freq[s]
+        if freq[s] > 0 { nz += 1 }
+    }
+
+    // Write compact header: nz (u16) + [sym u8, freq u16]*nz
+    out.reserve(len + nz * 3 + 32)
+    out.push_u16_le(nz as u16)
+    for s in 0..256 {
+        if freq[s] > 0 {
+            out.push_u8(s as u8)
+            out.push_u16_le(freq[s] as u16)
+        }
+    }
+
+    // Encode backwards across 4 independent interleaved state lanes
+    let mut rev = Fc9Buf::with_capacity(len + 32)
+    let mut st: u32[4] = [FC9_RANS_L, FC9_RANS_L, FC9_RANS_L, FC9_RANS_L]
+    let mut i = len - 1
+    unsafe {
+        while i >= 0 {
+            let k = (i & 3) as i64
+            let s = ptr_read_u8(inp, i) as i64
+            let f = freq[s]
+            let c = cum[s]
+            let mut x = st[k]
+            let x_max = (524288 as u32) * f
+            while x >= x_max {
+                rev.push_u8((x & 255) as u8)
+                x = x >> 8
+            }
+            x = ((x / f) << 12) + (x % f) + c
+            st[k] = x
+            i -= 1
+        }
+    }
+
+    // Write 4 final states (16 bytes) followed by reversed byte stream
+    for k in 0..4 {
+        out.push_u32_le(st[k])
+    }
+    out.reserve(rev.len)
+    let mut ri = rev.len - 1
+    unsafe {
+        while ri >= 0 {
+            ptr_write_u8(out.data, out.len, ptr_read_u8(rev.data, ri))
+            out.len += 1
+            ri -= 1
+        }
+    }
+}
+
+pub fn fc9_rans_decode(comp: ptr, comp_len: i64, orig_len: i64, out: &mut Fc9Buf) -> bool
+    effects [alloc]
+{
+    out.clear()
+    out.resize_zero(orig_len)
+    if orig_len <= 0 { return true }
+    if comp_len < 18 { return false }
+
+    let nz = fc9_read_u16_le(comp, 0) as i64
+    if nz < 1 || nz > 256 || 2 + nz * 3 + 16 > comp_len {
+        return false
+    }
+    let mut freq: u32[256] = [0; 256]
+    let mut cum: u32[257] = [0; 257]
+    let mut pos: i64 = 2
+    unsafe {
+        for _k in 0..nz {
+            let s = ptr_read_u8(comp, pos) as i64
+            let f = fc9_read_u16_le(comp, pos + 1) as u32
+            freq[s] = f
+            pos += 3
+        }
+    }
+    let mut sum: u32 = 0
+    for s in 0..256 {
+        cum[s] = sum
+        sum += freq[s]
+    }
+    cum[256] = sum
+    if sum != 4096 { return false }
+
+    // Build 4096-entry slot -> symbol lookup table (fits cleanly in L1 cache)
+    let cum2sym = alloc_bytes(4096)
+    unsafe {
+        for s in 0..256 {
+            let f = freq[s] as i64
+            if f > 0 {
+                let start = cum[s] as i64
+                for j in 0..f {
+                    ptr_write_u8(cum2sym, start + j, s as u8)
+                }
+            }
+        }
+    }
+
+    let mut st: u32[4] = [0; 4]
+    for k in 0..4 {
+        st[k] = fc9_read_u32_le(comp, pos + k * 4)
+    }
+    pos += 16
+
+    unsafe {
+        for i in 0..orig_len {
+            let k = (i & 3) as i64
+            let mut x = st[k]
+            let slot = x & 4095
+            let s = ptr_read_u8(cum2sym, slot as i64) as i64
+            ptr_write_u8(out.data, i, s as u8)
+            x = freq[s] * (x >> 12) + slot - cum[s]
+            while x < FC9_RANS_L && pos < comp_len {
+                x = (x << 8) | (ptr_read_u8(comp, pos) as u32)
+                pos += 1
+            }
+            st[k] = x
+        }
+        free_bytes(cum2sym)
+    }
+    return true
+}

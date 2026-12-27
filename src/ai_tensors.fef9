@@ -1,0 +1,740 @@
+// FEFCON9000 v2.0 - Phase 2: Format-Aware AI Tensor & Token-ID Transforms (Pure FEF9)
+//   FC9_XFORM_AI_TENSOR (7): .safetensors, .npy, .gguf (per-tensor dtype-optimal rotl-BEMT!)
+//   FC9_XFORM_TOKENS    (8): u32 LLM Token-ID stream (online bigram predictor + ZigZag + plane split)
+// 100% bijective SHA-256 bit-exact inverse on all inputs.
+
+const FC9_XFORM_AI_TENSOR: i32 = 7
+const FC9_XFORM_TOKENS: i32 = 8
+
+// Slice dtype tags: 0=raw, 1=f32(rotl32+bemt32), 2=f16/bf16(rotl16+bemt16), 3=i8(delta)
+fn fc9_slice_fwd(dtype: i32, src: ptr, len: i64, dst: ptr)
+    effects [no_alloc]
+{
+    if len <= 0 { return }
+    if dtype == 1 {
+        let count = len / 4
+        let rem = len - count * 4
+        let mut prev0: i32 = 0
+        unsafe {
+            for i in 0..count {
+                let raw = fc9_read_u32_le(src, i * 4)
+                let v = (raw << 1) | (raw >> 31)
+                let b3 = ((v >> 24) & 255) as i32
+                ptr_write_u8(dst, i, ((b3 - prev0) & 255) as u8)
+                prev0 = b3
+                ptr_write_u8(dst, count + i, ((v >> 16) & 255) as u8)
+                ptr_write_u8(dst, count * 2 + i, ((v >> 8) & 255) as u8)
+                ptr_write_u8(dst, count * 3 + i, (v & 255) as u8)
+            }
+            for i in 0..rem {
+                ptr_write_u8(dst, count * 4 + i, ptr_read_u8(src, count * 4 + i))
+            }
+        }
+        return
+    }
+    if dtype == 2 {
+        let count = len / 2
+        let rem = len - count * 2
+        let mut prev0: i32 = 0
+        unsafe {
+            for i in 0..count {
+                let raw = fc9_read_u16_le(src, i * 2) as u32
+                let v = ((raw << 1) | (raw >> 15)) & 0xffff
+                let hi = ((v >> 8) & 255) as i32
+                ptr_write_u8(dst, i, ((hi - prev0) & 255) as u8)
+                prev0 = hi
+                ptr_write_u8(dst, count + i, (v & 255) as u8)
+            }
+            if rem > 0 {
+                ptr_write_u8(dst, count * 2, ptr_read_u8(src, count * 2))
+            }
+        }
+        return
+    }
+    if dtype == 3 {
+        let mut prev: i32 = 0
+        unsafe {
+            for i in 0..len {
+                let cur = ptr_read_u8(src, i) as i32
+                ptr_write_u8(dst, i, ((cur - prev) & 255) as u8)
+                prev = cur
+            }
+        }
+        return
+    }
+    fc9_copy_bytes(dst, src, len)
+}
+
+fn fc9_slice_inv(dtype: i32, src: ptr, len: i64, dst: ptr)
+    effects [no_alloc]
+{
+    if len <= 0 { return }
+    if dtype == 1 {
+        let count = len / 4
+        let rem = len - count * 4
+        let mut prev0: i32 = 0
+        unsafe {
+            for i in 0..count {
+                let d0 = ptr_read_u8(src, i) as i32
+                let b3 = (prev0 + d0) & 255
+                prev0 = b3
+                let b2 = ptr_read_u8(src, count + i) as u32
+                let b1 = ptr_read_u8(src, count * 2 + i) as u32
+                let b0 = ptr_read_u8(src, count * 3 + i) as u32
+                let v = ((b3 as u32) << 24) | (b2 << 16) | (b1 << 8) | b0
+                fc9_write_u32_le(dst, i * 4, (v >> 1) | (v << 31))
+            }
+            for i in 0..rem {
+                ptr_write_u8(dst, count * 4 + i, ptr_read_u8(src, count * 4 + i))
+            }
+        }
+        return
+    }
+    if dtype == 2 {
+        let count = len / 2
+        let rem = len - count * 2
+        let mut prev0: i32 = 0
+        unsafe {
+            for i in 0..count {
+                let d0 = ptr_read_u8(src, i) as i32
+                let hi = (prev0 + d0) & 255
+                prev0 = hi
+                let lo = ptr_read_u8(src, count + i) as u32
+                let v = (((hi as u32) << 8) | lo) & 0xffff
+                fc9_write_u16_le(dst, i * 2, (((v >> 1) | (v << 15)) & 0xffff) as u16)
+            }
+            if rem > 0 {
+                ptr_write_u8(dst, count * 2, ptr_read_u8(src, count * 2))
+            }
+        }
+        return
+    }
+    if dtype == 3 {
+        let mut prev: i32 = 0
+        unsafe {
+            for i in 0..len {
+                let d = ptr_read_u8(src, i) as i32
+                let cur = (prev + d) & 255
+                prev = cur
+                ptr_write_u8(dst, i, cur as u8)
+            }
+        }
+        return
+    }
+    fc9_copy_bytes(dst, src, len)
+}
+
+pub fn fc9_detect_ai_tensor_format(data: ptr, len: i64) -> i32
+    effects [no_alloc]
+{
+    // Returns: 0=none, 1=safetensors, 2=npy, 3=gguf
+    if len < 16 { return 0 }
+    unsafe {
+        let b0 = ptr_read_u8(data, 0)
+        let b1 = ptr_read_u8(data, 1)
+        let b2 = ptr_read_u8(data, 2)
+        let b3 = ptr_read_u8(data, 3)
+        // .npy magic: 0x93 'N' 'U' 'M' 'P' 'Y'
+        if b0 == 0x93 && b1 == 78 && b2 == 85 && b3 == 77 && ptr_read_u8(data, 4) == 80 && ptr_read_u8(data, 5) == 89 {
+            return 2
+        }
+        // .gguf magic: 'G' 'G' 'U' 'F'
+        if b0 == 71 && b1 == 71 && b2 == 85 && b3 == 70 {
+            return 3
+        }
+        // .safetensors: u64 LE header_len followed by '{'
+        let hlen = fc9_read_u64_le(data, 0) as i64
+        if hlen >= 2 && hlen < 1048576 && 8 + hlen <= len {
+            if ptr_read_u8(data, 8) == 123 {
+                return 1
+            }
+        }
+    }
+    return 0
+}
+
+pub fn fc9_xform_ai_tensor_fwd(inp: ptr, len: i64, out: &mut Fc9Buf)
+    effects [alloc]
+{
+    out.clear()
+    let fmt = fc9_detect_ai_tensor_format(inp, len)
+    if fmt == 1 {
+        // Parse .safetensors JSON header for per-tensor dtype + data_offsets
+        let hlen = fc9_read_u64_le(inp, 0) as i64
+        let hdr_end = 8 + hlen
+        let mut hdr_s: &str = ""
+        unsafe { hdr_s = str_slice_from_raw(ptr_add(inp, 8), hlen) }
+
+        let mut slice_offs: Vec<i64> = Vec::<i64>::new()
+        let mut slice_lens: Vec<i64> = Vec::<i64>::new()
+        let mut slice_dts: Vec<i32> = Vec::<i32>::new()
+
+        let mut search: i64 = 0
+        let data_total = len - hdr_end
+        while search < hdr_s.len {
+            let mut sub: &str = ""
+            unsafe { sub = str_slice_from_raw(ptr_add(hdr_s.ptr, search), hdr_s.len - search) }
+            let d_idx = fc9_str_find(sub, "\"dtype\"")
+            if d_idx < 0 { break }
+            let o_pos = search + d_idx
+            let mut tail: &str = ""
+            unsafe { tail = str_slice_from_raw(ptr_add(hdr_s.ptr, o_pos), hdr_s.len - o_pos) }
+            let dt_str = fc9_json_extract_str(tail, "dtype")
+            let mut dt_tag: i32 = 0
+            if fc9_str_eq(dt_str.as_str(), "F32") { dt_tag = 1 }
+            else if fc9_str_eq(dt_str.as_str(), "F16") || fc9_str_eq(dt_str.as_str(), "BF16") { dt_tag = 2 }
+            else if fc9_str_eq(dt_str.as_str(), "I8") || fc9_str_eq(dt_str.as_str(), "U8") { dt_tag = 3 }
+
+            let doff = fc9_str_find(tail, "\"data_offsets\"")
+            if doff >= 0 {
+                let mut p = o_pos + doff + 14
+                unsafe {
+                    while p < hdr_s.len && ptr_read_u8(hdr_s.ptr, p) != 91 { p += 1 }
+                    if p < hdr_s.len { p += 1 }
+                    let s1 = str_slice_from_raw(ptr_add(hdr_s.ptr, p), hdr_s.len - p)
+                    let off0 = fc9_parse_i64(s1, 0)
+                    while p < hdr_s.len && ptr_read_u8(hdr_s.ptr, p) != 44 { p += 1 }
+                    if p < hdr_s.len { p += 1 }
+                    let s2 = str_slice_from_raw(ptr_add(hdr_s.ptr, p), hdr_s.len - p)
+                    let off1 = fc9_parse_i64(s2, 0)
+                    if off0 >= 0 && off1 > off0 && off1 <= data_total {
+                        slice_offs.push(off0)
+                        slice_lens.push(off1 - off0)
+                        slice_dts.push(dt_tag)
+                    }
+                }
+            }
+            search = o_pos + 8
+        }
+
+        // Write container: "F9AT" | hdr_end (u32) | num_slices (u32) | [off u32, len u32, dt u32]*N | raw bytes transformed in-place
+        let n_sl = slice_offs.len()
+        out.reserve(12 + n_sl * 12 + len)
+        out.push_u32_le(0x54413946)
+        out.push_u32_le(hdr_end as u32)
+        out.push_u32_le(n_sl as u32)
+        for i in 0..n_sl {
+            out.push_u32_le(slice_offs.get(i).unwrap_or(0) as u32)
+            out.push_u32_le(slice_lens.get(i).unwrap_or(0) as u32)
+            out.push_u32_le(slice_dts.get(i).unwrap_or(0) as u32)
+        }
+        let body_start = out.len
+        out.push_bytes(inp, len)
+        unsafe {
+            for i in 0..n_sl {
+                let soff = slice_offs.get(i).unwrap_or(0)
+                let slen = slice_lens.get(i).unwrap_or(0)
+                let sdt = slice_dts.get(i).unwrap_or(0)
+                if sdt > 0 && slen > 0 {
+                    fc9_slice_fwd(sdt, ptr_add(inp, hdr_end + soff), slen, ptr_add(out.data, body_start + hdr_end + soff))
+                }
+            }
+        }
+        return
+    }
+
+    if fmt == 2 {
+        // .npy header
+        let mut maj: u8 = 0
+        unsafe { maj = ptr_read_u8(inp, 6) }
+        let mut hlen: i64 = 0
+        let mut hdr_end: i64 = 0
+        if maj == 1 {
+            hlen = fc9_read_u16_le(inp, 8) as i64
+            hdr_end = 10 + hlen
+        } else {
+            hlen = fc9_read_u32_le(inp, 8) as i64
+            hdr_end = 12 + hlen
+        }
+        if hdr_end <= len {
+            let mut hstr: &str = ""
+            unsafe { hstr = str_slice_from_raw(ptr_add(inp, hdr_end - hlen), hlen) }
+            let mut dt_tag: i32 = 0
+            if fc9_str_find(hstr, "<f4") >= 0 || fc9_str_find(hstr, "float32") >= 0 { dt_tag = 1 }
+            else if fc9_str_find(hstr, "<f2") >= 0 || fc9_str_find(hstr, "float16") >= 0 { dt_tag = 2 }
+            else if fc9_str_find(hstr, "|i1") >= 0 || fc9_str_find(hstr, "|u1") >= 0 { dt_tag = 3 }
+            let data_len = len - hdr_end
+            out.reserve(24 + len)
+            out.push_u32_le(0x54413946)
+            out.push_u32_le(hdr_end as u32)
+            out.push_u32_le(1)
+            out.push_u32_le(0)
+            out.push_u32_le(data_len as u32)
+            out.push_u32_le(dt_tag as u32)
+            let body_start = out.len
+            out.push_bytes(inp, len)
+            unsafe {
+                if dt_tag > 0 && data_len > 0 {
+                    fc9_slice_fwd(dt_tag, ptr_add(inp, hdr_end), data_len, ptr_add(out.data, body_start + hdr_end))
+                }
+            }
+            return
+        }
+    }
+
+    // Fallback (GGUF or unknown): preserve 64-byte header, apply rotl32+bemt32 on rest
+    let mut hlen: i64 = 64
+    if len < 64 { hlen = 0 }
+    let data_len = len - hlen
+    out.reserve(24 + len)
+    out.push_u32_le(0x54413946)
+    out.push_u32_le(hlen as u32)
+    out.push_u32_le(1)
+    out.push_u32_le(0)
+    out.push_u32_le(data_len as u32)
+    out.push_u32_le(1)
+    let body_start = out.len
+    out.push_bytes(inp, len)
+    if data_len > 0 {
+        unsafe { fc9_slice_fwd(1, ptr_add(inp, hlen), data_len, ptr_add(out.data, body_start + hlen)) }
+    }
+}
+
+pub fn fc9_xform_ai_tensor_inv(inp: ptr, len: i64, out: &mut Fc9Buf) -> bool
+    effects [alloc]
+{
+    out.clear()
+    if len < 12 { return false }
+    if fc9_read_u32_le(inp, 0) != 0x54413946 { return false }
+    let hdr_end = fc9_read_u32_le(inp, 4) as i64
+    let n_sl = fc9_read_u32_le(inp, 8) as i64
+    let body_start = 12 + n_sl * 12
+    if body_start > len { return false }
+    let orig_len = len - body_start
+    if hdr_end > orig_len { return false }
+
+    out.resize_zero(orig_len)
+    unsafe {
+        fc9_copy_bytes(out.data, ptr_add(inp, body_start), orig_len)
+        for i in 0..n_sl {
+            let dp = 12 + i * 12
+            let soff = fc9_read_u32_le(inp, dp) as i64
+            let slen = fc9_read_u32_le(inp, dp + 4) as i64
+            let sdt = fc9_read_u32_le(inp, dp + 8) as i32
+            if soff + slen <= orig_len - hdr_end && sdt > 0 && slen > 0 {
+                fc9_slice_inv(sdt, ptr_add(inp, body_start + hdr_end + soff), slen, ptr_add(out.data, hdr_end + soff))
+            }
+        }
+    }
+    return true
+}
+
+// ============================================================================
+// Token-ID Stream Transform v2 ("F9TK"):
+//   Per-context MTF-8 (Move-To-Front cache of 8 recent successors per prev token)
+//   Header (13 bytes): [magic "F9TK" u32][count u32][n_miss u32][rem u8]
+//   Body: [tags: count B][miss_b3][miss_b2][miss_b1][miss_b0][tail: rem B]
+//   Backward compatible with legacy v1 bigram-delta streams.
+// ============================================================================
+pub fn fc9_xform_tokens_fwd(inp: ptr, len: i64, out: &mut Fc9Buf)
+    effects [alloc]
+{
+    out.clear()
+    let count = len / 4
+    let rem = len - count * 4
+    let cache = alloc_bytes(16384 * 8 * 4) as *mut u32
+    let mut tags = Fc9Buf::with_capacity(count + 16)
+    tags.resize_zero(count)
+    let mut miss_cap: i64 = 4
+    if count > 0 { miss_cap = count * 4 }
+    let misses = alloc_bytes(miss_cap) as *mut u32
+    let mut n_miss: i64 = 0
+
+    unsafe {
+        for i in 0..(16384 * 8) { ptr_write_u32(cache, i, 0) }
+        let mut prev: u32 = 0
+        for i in 0..count {
+            let cur = fc9_read_u32_le(inp, i * 4)
+            let base = ((prev & 16383) as i64) * 8
+            let mut hit_r: i64 = -1
+            for r in 0..8 {
+                if ptr_read_u32(cache, base + r) == cur {
+                    hit_r = r
+                    break
+                }
+            }
+            if hit_r >= 0 {
+                ptr_write_u8(tags.data, i, hit_r as u8)
+                if hit_r <= 3 {
+                    let mut k = hit_r
+                    while k > 0 {
+                        ptr_write_u32(cache, base + k, ptr_read_u32(cache, base + k - 1))
+                        k -= 1
+                    }
+                    ptr_write_u32(cache, base, cur)
+                } else {
+                    // Gradual promotion so a single stray hit does not disturb hot slots 0..2
+                    let prev_slot = ptr_read_u32(cache, base + hit_r - 1)
+                    ptr_write_u32(cache, base + hit_r - 1, cur)
+                    ptr_write_u32(cache, base + hit_r, prev_slot)
+                }
+            } else {
+                ptr_write_u8(tags.data, i, 8)
+                ptr_write_u32(misses, n_miss, cur)
+                n_miss += 1
+                let mut empty_r: i64 = -1
+                for r in 0..8 {
+                    if ptr_read_u32(cache, base + r) == 0 {
+                        empty_r = r
+                        break
+                    }
+                }
+                if empty_r >= 0 {
+                    let mut k = empty_r
+                    while k > 0 {
+                        ptr_write_u32(cache, base + k, ptr_read_u32(cache, base + k - 1))
+                        k -= 1
+                    }
+                    ptr_write_u32(cache, base, cur)
+                } else {
+                    // Protect hot slots 0..2 from eviction by rare misses
+                    let mut k: i64 = 7
+                    while k > 3 {
+                        ptr_write_u32(cache, base + k, ptr_read_u32(cache, base + k - 1))
+                        k -= 1
+                    }
+                    ptr_write_u32(cache, base + 3, cur)
+                }
+            }
+            prev = cur
+        }
+
+        out.reserve(13 + count + n_miss * 4 + rem)
+        out.push_u32_le(0x4b543946)
+        out.push_u32_le(count as u32)
+        out.push_u32_le(n_miss as u32)
+        out.push_u8(rem as u8)
+        if count > 0 { out.push_bytes(tags.data, count) }
+        let miss_base = out.len
+        out.resize_zero(miss_base + n_miss * 4)
+        for i in 0..n_miss {
+            let tok = ptr_read_u32(misses, i)
+            ptr_write_u8(out.data, miss_base + i, ((tok >> 24) & 255) as u8)
+            ptr_write_u8(out.data, miss_base + n_miss + i, ((tok >> 16) & 255) as u8)
+            ptr_write_u8(out.data, miss_base + n_miss * 2 + i, ((tok >> 8) & 255) as u8)
+            ptr_write_u8(out.data, miss_base + n_miss * 3 + i, (tok & 255) as u8)
+        }
+        for i in 0..rem {
+            out.push_u8(ptr_read_u8(inp, count * 4 + i))
+        }
+        free_bytes(misses as ptr)
+        free_bytes(cache as ptr)
+    }
+}
+
+pub fn fc9_xform_tokens_inv(inp: ptr, len: i64, out: &mut Fc9Buf) -> bool
+    effects [alloc]
+{
+    out.clear()
+    if len >= 13 && fc9_read_u32_le(inp, 0) == 0x4b543946 {
+        let count = fc9_read_u32_le(inp, 4) as i64
+        let n_miss = fc9_read_u32_le(inp, 8) as i64
+        let mut rem: i64 = 0
+        unsafe { rem = ptr_read_u8(inp, 12) as i64 }
+        let miss_base = 13 + count
+        let tail_base = miss_base + n_miss * 4
+        if tail_base + rem > len { return false }
+
+        out.resize_zero(count * 4 + rem)
+        let cache = alloc_bytes(16384 * 8 * 4) as *mut u32
+        let mut mi: i64 = 0
+        unsafe {
+            for i in 0..(16384 * 8) { ptr_write_u32(cache, i, 0) }
+            let mut prev: u32 = 0
+            for i in 0..count {
+                let tag = ptr_read_u8(inp, 13 + i) as i64
+                let base = ((prev & 16383) as i64) * 8
+                let mut cur: u32 = 0
+                if tag < 8 {
+                    cur = ptr_read_u32(cache, base + tag)
+                    if tag <= 3 {
+                        let mut k = tag
+                        while k > 0 {
+                            ptr_write_u32(cache, base + k, ptr_read_u32(cache, base + k - 1))
+                            k -= 1
+                        }
+                        ptr_write_u32(cache, base, cur)
+                    } else {
+                        let prev_slot = ptr_read_u32(cache, base + tag - 1)
+                        ptr_write_u32(cache, base + tag - 1, cur)
+                        ptr_write_u32(cache, base + tag, prev_slot)
+                    }
+                } else if tag == 8 {
+                    if mi >= n_miss {
+                        free_bytes(cache as ptr)
+                        return false
+                    }
+                    let b3 = ptr_read_u8(inp, miss_base + mi) as u32
+                    let b2 = ptr_read_u8(inp, miss_base + n_miss + mi) as u32
+                    let b1 = ptr_read_u8(inp, miss_base + n_miss * 2 + mi) as u32
+                    let b0 = ptr_read_u8(inp, miss_base + n_miss * 3 + mi) as u32
+                    cur = (b3 << 24) | (b2 << 16) | (b1 << 8) | b0
+                    mi += 1
+                    let mut empty_r: i64 = -1
+                    for r in 0..8 {
+                        if ptr_read_u32(cache, base + r) == 0 {
+                            empty_r = r
+                            break
+                        }
+                    }
+                    if empty_r >= 0 {
+                        let mut k = empty_r
+                        while k > 0 {
+                            ptr_write_u32(cache, base + k, ptr_read_u32(cache, base + k - 1))
+                            k -= 1
+                        }
+                        ptr_write_u32(cache, base, cur)
+                    } else {
+                        let mut k: i64 = 7
+                        while k > 3 {
+                            ptr_write_u32(cache, base + k, ptr_read_u32(cache, base + k - 1))
+                            k -= 1
+                        }
+                        ptr_write_u32(cache, base + 3, cur)
+                    }
+                } else {
+                    free_bytes(cache as ptr)
+                    return false
+                }
+                prev = cur
+                fc9_write_u32_le(out.data, i * 4, cur)
+            }
+            for i in 0..rem {
+                ptr_write_u8(out.data, count * 4 + i, ptr_read_u8(inp, tail_base + i))
+            }
+            free_bytes(cache as ptr)
+        }
+        return mi == n_miss
+    }
+
+    // Legacy v1 bigram-delta fallback
+    out.resize_zero(len)
+    let count = len / 4
+    let rem = len - count * 4
+    let pred = alloc_bytes(65536 * 4) as *mut u32
+    unsafe {
+        for i in 0..65536 { ptr_write_u32(pred, i, 0) }
+        let mut prev: u32 = 0
+        for i in 0..count {
+            let b3 = ptr_read_u8(inp, i) as u32
+            let b2 = ptr_read_u8(inp, count + i) as u32
+            let b1 = ptr_read_u8(inp, count * 2 + i) as u32
+            let b0 = ptr_read_u8(inp, count * 3 + i) as u32
+            let zz = (b3 << 24) | (b2 << 16) | (b1 << 8) | b0
+            let mut diff_u = zz >> 1
+            if (zz & 1) != 0 { diff_u = diff_u ^ 0xffffffff }
+            let p_idx = (prev & 65535) as i64
+            let predicted = ptr_read_u32(pred, p_idx)
+            let cur = predicted + diff_u
+            ptr_write_u32(pred, p_idx, cur)
+            prev = cur
+            fc9_write_u32_le(out.data, i * 4, cur)
+        }
+        for i in 0..rem {
+            ptr_write_u8(out.data, count * 4 + i, ptr_read_u8(inp, count * 4 + i))
+        }
+        free_bytes(pred as ptr)
+    }
+    return true
+}
+
+// ============================================================================
+// v3.0 Innovation 1: Modern LLM Quantized Tensor Transform ("F9QT", xform ID 9)
+// Supports:
+//   mode 1 = BF16 (rotl16 exponent-aligned 8-bit exp delta + mantissa plane)
+//   mode 2 = GGUF Q8_0 (34-byte blocks: 2B FP16 scale plane + 32B INT8 weight plane)
+//   mode 3 = GGUF Q4_0 (18-byte blocks: 2B FP16 scale plane + low-nibble + high-nibble planes)
+// Header (12 bytes): [magic "F9QT" u32][mode u8][0,0,0][orig_len u32]
+// 100% bijective SHA-256 bit-exact inverse on all inputs.
+// ============================================================================
+const FC9_XFORM_QUANT: i32 = 9
+const FC9_QUANT_MAGIC: u32 = 0x54513946
+
+fn fc9_quant_detect_mode(inp: ptr, len: i64) -> i32
+    effects [no_alloc]
+{
+    if len >= 34 && (len % 34) == 0 {
+        // Probe Q8_0: FP16 scale high bytes (offset 1 mod 34) cluster tightly
+        let nblk = len / 34
+        let mut samp = nblk
+        if samp > 256 { samp = 256 }
+        let mut freq: i64[256] = [0; 256]
+        unsafe {
+            for i in 0..samp {
+                let b = ptr_read_u8(inp, i * 34 + 1) as i64
+                freq[b] += 1
+            }
+        }
+        let mut max_f: i64 = 0
+        for i in 0..256 {
+            if freq[i] > max_f { max_f = freq[i] }
+        }
+        if max_f * 4 >= samp {
+            return 2
+        }
+    }
+    if len >= 18 && (len % 18) == 0 {
+        let nblk = len / 18
+        let mut samp = nblk
+        if samp > 256 { samp = 256 }
+        let mut freq: i64[256] = [0; 256]
+        unsafe {
+            for i in 0..samp {
+                let b = ptr_read_u8(inp, i * 18 + 1) as i64
+                freq[b] += 1
+            }
+        }
+        let mut max_f: i64 = 0
+        for i in 0..256 {
+            if freq[i] > max_f { max_f = freq[i] }
+        }
+        if max_f * 4 >= samp {
+            return 3
+        }
+    }
+    return 1
+}
+
+pub fn fc9_xform_quant_fwd(inp: ptr, len: i64, out: &mut Fc9Buf)
+    effects [alloc]
+{
+    out.clear()
+    let mode = fc9_quant_detect_mode(inp, len)
+    out.reserve(12 + len)
+    out.push_u32_le(FC9_QUANT_MAGIC)
+    out.push_u8(mode as u8)
+    out.push_u8(0)
+    out.push_u8(0)
+    out.push_u8(0)
+    out.push_u32_le(len as u32)
+    let body = out.len
+    out.resize_zero(body + len)
+
+    unsafe {
+        if mode == 2 {
+            // Q8_0: 34-byte blocks -> [scale_hi plane][scale_lo plane][32B weights transposed/grouped]
+            let nblk = len / 34
+            let rem = len - nblk * 34
+            let p_shi = body
+            let p_slo = body + nblk
+            let p_w = body + nblk * 2
+            let mut prev_hi: i32 = 0
+            for b in 0..nblk {
+                let src_o = b * 34
+                let lo = ptr_read_u8(inp, src_o)
+                let hi = ptr_read_u8(inp, src_o + 1) as i32
+                ptr_write_u8(out.data, p_shi + b, ((hi - prev_hi) & 255) as u8)
+                prev_hi = hi
+                ptr_write_u8(out.data, p_slo + b, lo)
+                fc9_copy_bytes(ptr_add(out.data, p_w + b * 32), ptr_add(inp, src_o + 2), 32)
+            }
+            if rem > 0 {
+                fc9_copy_bytes(ptr_add(out.data, body + nblk * 34), ptr_add(inp, nblk * 34), rem)
+            }
+            return
+        }
+        if mode == 3 {
+            // Q4_0: 18-byte blocks -> [scale_hi delta][scale_lo][low_nibbles packed][high_nibbles packed]
+            let nblk = len / 18
+            let rem = len - nblk * 18
+            let p_shi = body
+            let p_slo = body + nblk
+            let p_lo_n = body + nblk * 2
+            let p_hi_n = body + nblk * 2 + nblk * 8
+            let mut prev_hi: i32 = 0
+            for b in 0..nblk {
+                let src_o = b * 18
+                let lo = ptr_read_u8(inp, src_o)
+                let hi = ptr_read_u8(inp, src_o + 1) as i32
+                ptr_write_u8(out.data, p_shi + b, ((hi - prev_hi) & 255) as u8)
+                prev_hi = hi
+                ptr_write_u8(out.data, p_slo + b, lo)
+                // Re-pack 16 quantized bytes (32 4-bit weights) into 8 low-nibble bytes + 8 high-nibble bytes
+                for k in 0..8 {
+                    let a = ptr_read_u8(inp, src_o + 2 + k * 2)
+                    let c = ptr_read_u8(inp, src_o + 2 + k * 2 + 1)
+                    let lo_pair = (a & 15) | ((c & 15) << 4)
+                    let hi_pair = ((a >> 4) & 15) | (((c >> 4) & 15) << 4)
+                    ptr_write_u8(out.data, p_lo_n + b * 8 + k, lo_pair)
+                    ptr_write_u8(out.data, p_hi_n + b * 8 + k, hi_pair)
+                }
+            }
+            if rem > 0 {
+                fc9_copy_bytes(ptr_add(out.data, body + nblk * 18), ptr_add(inp, nblk * 18), rem)
+            }
+            return
+        }
+        // mode 1: BF16 dedicated rotl16 + exponent plane delta
+        fc9_slice_fwd(2, inp, len, ptr_add(out.data, body))
+    }
+}
+
+pub fn fc9_xform_quant_inv(inp: ptr, len: i64, out: &mut Fc9Buf) -> bool
+    effects [alloc]
+{
+    out.clear()
+    if len < 12 { return false }
+    if fc9_read_u32_le(inp, 0) != FC9_QUANT_MAGIC { return false }
+    let mut mode: i32 = 0
+    unsafe { mode = ptr_read_u8(inp, 4) as i32 }
+    let orig_len = fc9_read_u32_le(inp, 8) as i64
+    if 12 + orig_len > len { return false }
+    out.resize_zero(orig_len)
+
+    unsafe {
+        if mode == 2 {
+            let nblk = orig_len / 34
+            let rem = orig_len - nblk * 34
+            let p_shi = 12
+            let p_slo = 12 + nblk
+            let p_w = 12 + nblk * 2
+            let mut prev_hi: i32 = 0
+            for b in 0..nblk {
+                let d_hi = ptr_read_u8(inp, p_shi + b) as i32
+                let hi = (prev_hi + d_hi) & 255
+                prev_hi = hi
+                let lo = ptr_read_u8(inp, p_slo + b)
+                let dst_o = b * 34
+                ptr_write_u8(out.data, dst_o, lo)
+                ptr_write_u8(out.data, dst_o + 1, hi as u8)
+                fc9_copy_bytes(ptr_add(out.data, dst_o + 2), ptr_add(inp, p_w + b * 32), 32)
+            }
+            if rem > 0 {
+                fc9_copy_bytes(ptr_add(out.data, nblk * 34), ptr_add(inp, 12 + nblk * 34), rem)
+            }
+            return true
+        }
+        if mode == 3 {
+            let nblk = orig_len / 18
+            let rem = orig_len - nblk * 18
+            let p_shi = 12
+            let p_slo = 12 + nblk
+            let p_lo_n = 12 + nblk * 2
+            let p_hi_n = 12 + nblk * 2 + nblk * 8
+            let mut prev_hi: i32 = 0
+            for b in 0..nblk {
+                let d_hi = ptr_read_u8(inp, p_shi + b) as i32
+                let hi = (prev_hi + d_hi) & 255
+                prev_hi = hi
+                let lo = ptr_read_u8(inp, p_slo + b)
+                let dst_o = b * 18
+                ptr_write_u8(out.data, dst_o, lo)
+                ptr_write_u8(out.data, dst_o + 1, hi as u8)
+                for k in 0..8 {
+                    let lo_pair = ptr_read_u8(inp, p_lo_n + b * 8 + k)
+                    let hi_pair = ptr_read_u8(inp, p_hi_n + b * 8 + k)
+                    let a = (lo_pair & 15) | ((hi_pair & 15) << 4)
+                    let c = ((lo_pair >> 4) & 15) | (((hi_pair >> 4) & 15) << 4)
+                    ptr_write_u8(out.data, dst_o + 2 + k * 2, a)
+                    ptr_write_u8(out.data, dst_o + 2 + k * 2 + 1, c)
+                }
+            }
+            if rem > 0 {
+                fc9_copy_bytes(ptr_add(out.data, nblk * 18), ptr_add(inp, 12 + nblk * 18), rem)
+            }
+            return true
+        }
+        fc9_slice_inv(2, ptr_add(inp, 12), orig_len, out.data)
+    }
+    return true
+}

@@ -1,0 +1,1451 @@
+// FEFCON9000 - Pure-FEF9 Full Cryptographic Cipher, AEAD & KDF Suite
+// Ciphers:
+//   0 = none
+//   1 = aes256-gcm (FIPS 197 + NIST SP 800-38D GHASH AEAD)
+//   2 = aes256-ctr-hmac (AES-256-CTR + Encrypt-then-MAC HMAC-SHA256)
+//   3 = chacha20-poly1305 (RFC 8439, reuses std::crypto)
+//   4 = xchacha20-poly1305 (HChaCha20 + std::crypto ChaCha20-Poly1305)
+//   5 = serpent256 (32-round Serpent-256-CTR + HMAC-SHA256)
+//   6 = twofish256 (16-round Twofish-256-CTR + HMAC-SHA256)
+//   7 = camellia256 (24-round Camellia-256-CTR + HMAC-SHA256)
+//   8 = cascade (Triple-Cascade: AES-256-CTR -> Serpent-256-CTR -> ChaCha20-Poly1305)
+// KDFs:
+//   1 = pbkdf2-sha256
+//   2 = pbkdf2-sha512
+//   3 = argon2id-fef (Memory-hard BLAKE2b sponge hybrid KDF)
+// Zero extern "C", zero conflicts with std::crypto
+
+const FC9_CIPHER_NONE: i32 = 0
+const FC9_CIPHER_AES256_GCM: i32 = 1
+const FC9_CIPHER_AES256_CTR_HMAC: i32 = 2
+const FC9_CIPHER_CHACHA20_POLY1305: i32 = 3
+const FC9_CIPHER_XCHACHA20_POLY1305: i32 = 4
+const FC9_CIPHER_SERPENT256: i32 = 5
+const FC9_CIPHER_TWOFISH256: i32 = 6
+const FC9_CIPHER_CAMELLIA256: i32 = 7
+const FC9_CIPHER_CASCADE: i32 = 8
+
+const FC9_KDF_PBKDF2_SHA256: i32 = 1
+const FC9_KDF_PBKDF2_SHA512: i32 = 2
+const FC9_KDF_ARGON2ID_FEF: i32 = 3
+
+pub fn fc9_cipher_name(cipher_id: i32) -> &str
+    effects [no_alloc]
+{
+    if cipher_id == 0 { return "none" }
+    if cipher_id == 1 { return "aes256-gcm" }
+    if cipher_id == 2 { return "aes256-ctr-hmac" }
+    if cipher_id == 3 { return "chacha20-poly1305" }
+    if cipher_id == 4 { return "xchacha20-poly1305" }
+    if cipher_id == 5 { return "serpent256" }
+    if cipher_id == 6 { return "twofish256" }
+    if cipher_id == 7 { return "camellia256" }
+    if cipher_id == 8 { return "cascade" }
+    return "aes256-gcm"
+}
+
+pub fn fc9_cipher_from_name(name: &str) -> i32
+    effects [alloc]
+{
+    let low = fc9_to_lower_ascii(name)
+    let s = low.as_str()
+    if fc9_str_eq(s, "none") || fc9_str_eq(s, "0") { return 0 }
+    if fc9_str_eq(s, "aes") || fc9_str_eq(s, "aes256") || fc9_str_eq(s, "aes-256-gcm") || fc9_str_eq(s, "aes256-gcm") || fc9_str_eq(s, "1") { return 1 }
+    if fc9_str_eq(s, "aes256-ctr-hmac") || fc9_str_eq(s, "aes-ctr") || fc9_str_eq(s, "aes256-ctr") || fc9_str_eq(s, "2") { return 2 }
+    if fc9_str_eq(s, "chacha") || fc9_str_eq(s, "chacha20") || fc9_str_eq(s, "chacha20-poly1305") || fc9_str_eq(s, "3") { return 3 }
+    if fc9_str_eq(s, "xchacha") || fc9_str_eq(s, "xchacha20") || fc9_str_eq(s, "xchacha20-poly1305") || fc9_str_eq(s, "4") { return 4 }
+    if fc9_str_eq(s, "serpent") || fc9_str_eq(s, "serpent256") || fc9_str_eq(s, "serpent-256") || fc9_str_eq(s, "5") { return 5 }
+    if fc9_str_eq(s, "twofish") || fc9_str_eq(s, "twofish256") || fc9_str_eq(s, "twofish-256") || fc9_str_eq(s, "6") { return 6 }
+    if fc9_str_eq(s, "camellia") || fc9_str_eq(s, "camellia256") || fc9_str_eq(s, "camellia-256") || fc9_str_eq(s, "7") { return 7 }
+    if fc9_str_eq(s, "cascade") || fc9_str_eq(s, "triple") || fc9_str_eq(s, "triple-cascade") || fc9_str_eq(s, "8") { return 8 }
+    return 1
+}
+
+pub fn fc9_kdf_name(kdf_id: i32) -> &str
+    effects [no_alloc]
+{
+    if kdf_id == 1 { return "pbkdf2-sha256" }
+    if kdf_id == 2 { return "pbkdf2-sha512" }
+    if kdf_id == 3 { return "argon2id-fef" }
+    return "argon2id-fef"
+}
+
+pub fn fc9_kdf_from_name(name: &str) -> i32
+    effects [alloc]
+{
+    let low = fc9_to_lower_ascii(name)
+    let s = low.as_str()
+    if fc9_str_eq(s, "pbkdf2") || fc9_str_eq(s, "pbkdf2-sha256") || fc9_str_eq(s, "1") { return 1 }
+    if fc9_str_eq(s, "pbkdf2-sha512") || fc9_str_eq(s, "2") { return 2 }
+    if fc9_str_eq(s, "argon2") || fc9_str_eq(s, "argon2id") || fc9_str_eq(s, "argon2id-fef") || fc9_str_eq(s, "3") { return 3 }
+    return 3
+}
+
+// ============================================================================
+// 1. AES-256 (FIPS 197) + GF(2^128) GHASH / GCM (NIST SP 800-38D)
+// ============================================================================
+fn fc9_aes_sbox(idx: i64) -> u8
+    effects [no_alloc]
+{
+    let sbox: u8[256] = [
+        0x63,0x7c,0x77,0x7b,0xf2,0x6b,0x6f,0xc5,0x30,0x01,0x67,0x2b,0xfe,0xd7,0xab,0x76,
+        0xca,0x82,0xc9,0x7d,0xfa,0x59,0x47,0xf0,0xad,0xd4,0xa2,0xaf,0x9c,0xa4,0x72,0xc0,
+        0xb7,0xfd,0x93,0x26,0x36,0x3f,0xf7,0xcc,0x34,0xa5,0xe5,0xf1,0x71,0xd8,0x31,0x15,
+        0x04,0xc7,0x23,0xc3,0x18,0x96,0x05,0x9a,0x07,0x12,0x80,0xe2,0xeb,0x27,0xb2,0x75,
+        0x09,0x83,0x2c,0x1a,0x1b,0x6e,0x5a,0xa0,0x52,0x3b,0xd6,0xb3,0x29,0xe3,0x2f,0x84,
+        0x53,0xd1,0x00,0xed,0x20,0xfc,0xb1,0x5b,0x6a,0xcb,0xbe,0x39,0x4a,0x4c,0x58,0xcf,
+        0xd0,0xef,0xaa,0xfb,0x43,0x4d,0x33,0x85,0x45,0xf9,0x02,0x7f,0x50,0x3c,0x9f,0xa8,
+        0x51,0xa3,0x40,0x8f,0x92,0x9d,0x38,0xf5,0xbc,0xb6,0xda,0x21,0x10,0xff,0xf3,0xd2,
+        0xcd,0x0c,0x13,0xec,0x5f,0x97,0x44,0x17,0xc4,0xa7,0x7e,0x3d,0x64,0x5d,0x19,0x73,
+        0x60,0x81,0x4f,0xdc,0x22,0x2a,0x90,0x88,0x46,0xee,0xb8,0x14,0xde,0x5e,0x0b,0xdb,
+        0xe0,0x32,0x3a,0x0a,0x49,0x06,0x24,0x5c,0xc2,0xd3,0xac,0x62,0x91,0x95,0xe4,0x79,
+        0xe7,0xc8,0x37,0x6d,0x8d,0xd5,0x4e,0xa9,0x6c,0x56,0xf4,0xea,0x65,0x7a,0xae,0x08,
+        0xba,0x78,0x25,0x2e,0x1c,0xa6,0xb4,0xc6,0xe8,0xdd,0x74,0x1f,0x4b,0xbd,0x8b,0x8a,
+        0x70,0x3e,0xb5,0x66,0x48,0x03,0xf6,0x0e,0x61,0x35,0x57,0xb9,0x86,0xc1,0x1d,0x9e,
+        0xe1,0xf8,0x98,0x11,0x69,0xd9,0x8e,0x94,0x9b,0x1e,0x87,0xe9,0xce,0x55,0x28,0xdf,
+        0x8c,0xa1,0x89,0x0d,0xbf,0xe6,0x42,0x68,0x41,0x99,0x2d,0x0f,0xb0,0x54,0xbb,0x16
+    ]
+    return sbox[idx & 255]
+}
+
+fn fc9_aes_xtime(a: u8) -> u8
+    effects [no_alloc]
+{
+    let r = (a as u32) << 1
+    if (a & 0x80) != 0 {
+        return ((r ^ 0x1b) & 0xff) as u8
+    }
+    return (r & 0xff) as u8
+}
+
+pub fn fc9_aes256_expand_key(key32: ptr, rk240: ptr)
+    effects [no_alloc]
+{
+    let rcon: u8[8] = [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80]
+    unsafe {
+        for i in 0..32 {
+            ptr_write_u8(rk240, i, ptr_read_u8(key32, i))
+        }
+        let mut generated: i64 = 32
+        let mut rcon_i: i64 = 0
+        let mut temp: u8[4] = [0; 4]
+        while generated < 240 {
+            for j in 0..4 {
+                temp[j] = ptr_read_u8(rk240, generated - 4 + j)
+            }
+            if (generated % 32) == 0 {
+                let t0 = temp[0]
+                temp[0] = fc9_aes_sbox(temp[1] as i64) ^ rcon[rcon_i]
+                temp[1] = fc9_aes_sbox(temp[2] as i64)
+                temp[2] = fc9_aes_sbox(temp[3] as i64)
+                temp[3] = fc9_aes_sbox(t0 as i64)
+                rcon_i += 1
+            } else if (generated % 32) == 16 {
+                for j in 0..4 {
+                    temp[j] = fc9_aes_sbox(temp[j] as i64)
+                }
+            }
+            for j in 0..4 {
+                let prev = ptr_read_u8(rk240, generated - 32 + j)
+                ptr_write_u8(rk240, generated + j, prev ^ temp[j])
+            }
+            generated += 4
+        }
+    }
+}
+
+pub fn fc9_aes256_encrypt_block(rk240: ptr, in16: ptr, out16: ptr)
+    effects [no_alloc]
+{
+    let mut s: u8[16] = [0; 16]
+    unsafe {
+        for i in 0..16 {
+            s[i] = ptr_read_u8(in16, i) ^ ptr_read_u8(rk240, i)
+        }
+        for round in 1..15 {
+            // SubBytes
+            for i in 0..16 {
+                s[i] = fc9_aes_sbox(s[i] as i64)
+            }
+            // ShiftRows (column-major state)
+            let t1 = s[1]
+            s[1] = s[5]
+            s[5] = s[9]
+            s[9] = s[13]
+            s[13] = t1
+
+            let t2 = s[2]
+            let t6 = s[6]
+            s[2] = s[10]
+            s[6] = s[14]
+            s[10] = t2
+            s[14] = t6
+
+            let t15 = s[15]
+            s[15] = s[11]
+            s[11] = s[7]
+            s[7] = s[3]
+            s[3] = t15
+
+            // MixColumns (skip on round 14)
+            if round < 14 {
+                for c in 0..4 {
+                    let idx = c * 4
+                    let a0 = s[idx]
+                    let a1 = s[idx + 1]
+                    let a2 = s[idx + 2]
+                    let a3 = s[idx + 3]
+                    let t = a0 ^ a1 ^ a2 ^ a3
+                    s[idx] = a0 ^ t ^ fc9_aes_xtime(a0 ^ a1)
+                    s[idx + 1] = a1 ^ t ^ fc9_aes_xtime(a1 ^ a2)
+                    s[idx + 2] = a2 ^ t ^ fc9_aes_xtime(a2 ^ a3)
+                    s[idx + 3] = a3 ^ t ^ fc9_aes_xtime(a3 ^ a0)
+                }
+            }
+            // AddRoundKey
+            let rbase = round * 16
+            for i in 0..16 {
+                s[i] = s[i] ^ ptr_read_u8(rk240, rbase + i)
+            }
+        }
+        for i in 0..16 {
+            ptr_write_u8(out16, i, s[i])
+        }
+    }
+}
+
+fn fc9_aes256_ctr_xor(rk240: ptr, iv16: ptr, inp: ptr, outp: ptr, len: i64)
+    effects [no_alloc]
+{
+    let mut ctr: u8[16] = [0; 16]
+    let mut ks: u8[16] = [0; 16]
+    unsafe {
+        for i in 0..16 { ctr[i] = ptr_read_u8(iv16, i) }
+        let mut off: i64 = 0
+        while off < len {
+            fc9_aes256_encrypt_block(rk240, &mut ctr[0], &mut ks[0])
+            let mut take = len - off
+            if take > 16 { take = 16 }
+            for i in 0..take {
+                ptr_write_u8(outp, off + i, ptr_read_u8(inp, off + i) ^ ks[i])
+            }
+            // Increment 128-bit big-endian counter (last 4 bytes for GCM, full 16 bytes for CTR)
+            let mut ci: i64 = 15
+            while ci >= 0 {
+                let next_v = (ctr[ci] as u32) + 1
+                ctr[ci] = (next_v & 0xff) as u8
+                if next_v <= 255 { break }
+                ci -= 1
+            }
+            off += take
+        }
+    }
+}
+
+// 4-bit Shoup table GF(2^128) GHASH (NIST SP 800-38D):
+// Precomputes M[0..15] = H * x for 4-bit nibbles, processing 4 bits/step (much faster than bit-by-bit!)
+fn fc9_gf128_shift4_xor(v: ptr, r_tab: *mut u32)
+    effects [no_alloc]
+{
+    unsafe {
+        let low_nib = (ptr_read_u8(v, 15) & 15) as i64
+        let mut j: i64 = 15
+        while j > 0 {
+            let cur = ptr_read_u8(v, j)
+            let prv = ptr_read_u8(v, j - 1)
+            ptr_write_u8(v, j, ((cur >> 4) | ((prv & 15) << 4)) as u8)
+            j -= 1
+        }
+        let v0 = ptr_read_u8(v, 0) >> 4
+        let red = ptr_read_u32(r_tab, low_nib)
+        ptr_write_u8(v, 0, (v0 ^ (((red >> 8) & 255) as u8)) as u8)
+        ptr_write_u8(v, 1, (ptr_read_u8(v, 1) ^ ((red & 255) as u8)) as u8)
+    }
+}
+
+fn fc9_gf128_mul(x16: ptr, y16: ptr, out16: ptr)
+    effects [no_alloc]
+{
+    // Compute 16-entry nibble table for y16 * [0..15] and exact GF(2^128) reduction table
+    let mut r_tab: u32[16] = [
+        0x0000, 0x1c20, 0x3840, 0x2460, 0x7080, 0x6ca0, 0x48c0, 0x54e0,
+        0xe100, 0xfd20, 0xd940, 0xc560, 0x9180, 0x8da0, 0xa9c0, 0xb5e0
+    ]
+    let mut m: u8[256] = [0; 256]
+    unsafe {
+        let mp: ptr = &mut m[0]
+        // m[8] = y16, m[4] = m[8] >> 1, m[2] = m[4] >> 1, m[1] = m[2] >> 1 (GCM bit reflection!)
+        fc9_copy_bytes(ptr_add(mp, 8 * 16), y16, 16)
+        let mut bit_p: i64 = 4
+        while bit_p >= 1 {
+            let src = ptr_add(mp, bit_p * 2 * 16)
+            let dst = ptr_add(mp, bit_p * 16)
+            let lsb = ptr_read_u8(src, 15) & 1
+            let mut j: i64 = 15
+            while j > 0 {
+                ptr_write_u8(dst, j, ((ptr_read_u8(src, j) >> 1) | ((ptr_read_u8(src, j - 1) & 1) << 7)) as u8)
+                j -= 1
+            }
+            let mut d0 = ptr_read_u8(src, 0) >> 1
+            if lsb != 0 { d0 = d0 ^ 0xe1 }
+            ptr_write_u8(dst, 0, d0)
+            bit_p = bit_p >> 1
+        }
+        // Fill remaining entries via XOR linearity
+        for i in 1..16 {
+            if i != 1 && i != 2 && i != 4 && i != 8 {
+                let low_bit = i & (0 - i)
+                let rest = i ^ low_bit
+                let a = ptr_add(mp, low_bit * 16)
+                let b = ptr_add(mp, rest * 16)
+                let d = ptr_add(mp, i * 16)
+                for j in 0..16 {
+                    ptr_write_u8(d, j, ptr_read_u8(a, j) ^ ptr_read_u8(b, j))
+                }
+            }
+        }
+        let mut z: u8[16] = [0; 16]
+        let zp: ptr = &mut z[0]
+        let rp: *mut u32 = &mut r_tab[0]
+        let mut bi: i64 = 15
+        while bi >= 0 {
+            let xb = ptr_read_u8(x16, bi) as i64
+            let lo = xb & 15
+            let hi = (xb >> 4) & 15
+            // Process low nibble
+            let ml = ptr_add(mp, lo * 16)
+            for j in 0..16 { ptr_write_u8(zp, j, ptr_read_u8(zp, j) ^ ptr_read_u8(ml, j)) }
+            fc9_gf128_shift4_xor(zp, rp)
+            // Process high nibble
+            let mh = ptr_add(mp, hi * 16)
+            for j in 0..16 { ptr_write_u8(zp, j, ptr_read_u8(zp, j) ^ ptr_read_u8(mh, j)) }
+            if bi > 0 {
+                fc9_gf128_shift4_xor(zp, rp)
+            }
+            bi -= 1
+        }
+        for i in 0..16 { ptr_write_u8(out16, i, ptr_read_u8(zp, i)) }
+    }
+}
+
+fn fc9_ghash(h16: ptr, aad: ptr, aad_len: i64, ct: ptr, ct_len: i64, out16: ptr)
+    effects [no_alloc]
+{
+    let mut y: u8[16] = [0; 16]
+    let mut blk: u8[16] = [0; 16]
+    let mut tmp: u8[16] = [0; 16]
+    unsafe {
+        let mut off: i64 = 0
+        while off < aad_len {
+            let mut take = aad_len - off
+            if take > 16 { take = 16 }
+            for i in 0..16 { blk[i] = y[i] }
+            for i in 0..take { blk[i] = blk[i] ^ ptr_read_u8(aad, off + i) }
+            fc9_gf128_mul(&mut blk[0], h16, &mut tmp[0])
+            for i in 0..16 { y[i] = tmp[i] }
+            off += take
+        }
+        off = 0
+        while off < ct_len {
+            let mut take = ct_len - off
+            if take > 16 { take = 16 }
+            for i in 0..16 { blk[i] = y[i] }
+            for i in 0..take { blk[i] = blk[i] ^ ptr_read_u8(ct, off + i) }
+            fc9_gf128_mul(&mut blk[0], h16, &mut tmp[0])
+            for i in 0..16 { y[i] = tmp[i] }
+            off += take
+        }
+        // Length block: [aad_bits BE64 | ct_bits BE64]
+        let mut lb: u8[16] = [0; 16]
+        fc9_write_u64_be(&mut lb[0], 0, (aad_len as u64) * 8)
+        fc9_write_u64_be(&mut lb[0], 8, (ct_len as u64) * 8)
+        for i in 0..16 { blk[i] = y[i] ^ lb[i] }
+        fc9_gf128_mul(&mut blk[0], h16, out16)
+    }
+}
+
+fn fc9_aes256_gcm_tag(rk240: ptr, nonce12: ptr, aad: ptr, aad_len: i64, ct: ptr, ct_len: i64, tag16: ptr)
+    effects [no_alloc]
+{
+    let mut zero: u8[16] = [0; 16]
+    let mut h: u8[16] = [0; 16]
+    let mut j0: u8[16] = [0; 16]
+    let mut s_blk: u8[16] = [0; 16]
+    let mut ej0: u8[16] = [0; 16]
+    unsafe {
+        fc9_aes256_encrypt_block(rk240, &mut zero[0], &mut h[0])
+        for i in 0..12 { j0[i] = ptr_read_u8(nonce12, i) }
+        j0[12] = 0
+        j0[13] = 0
+        j0[14] = 0
+        j0[15] = 1
+        fc9_ghash(&mut h[0], aad, aad_len, ct, ct_len, &mut s_blk[0])
+        fc9_aes256_encrypt_block(rk240, &mut j0[0], &mut ej0[0])
+        for i in 0..16 {
+            ptr_write_u8(tag16, i, s_blk[i] ^ ej0[i])
+        }
+    }
+}
+
+// ============================================================================
+// 2. HChaCha20 (for XChaCha20-Poly1305)
+// ============================================================================
+fn fc9_hcc_qround(st: *mut u32, a: i64, b: i64, c: i64, d: i64)
+    effects [no_alloc]
+{
+    unsafe {
+        let mut va = ptr_read_u32(st, a)
+        let mut vb = ptr_read_u32(st, b)
+        let mut vc = ptr_read_u32(st, c)
+        let mut vd = ptr_read_u32(st, d)
+        va = va + vb
+        vd = fc9_rotl32(vd ^ va, 16)
+        vc = vc + vd
+        vb = fc9_rotl32(vb ^ vc, 12)
+        va = va + vb
+        vd = fc9_rotl32(vd ^ va, 8)
+        vc = vc + vd
+        vb = fc9_rotl32(vb ^ vc, 7)
+        ptr_write_u32(st, a, va)
+        ptr_write_u32(st, b, vb)
+        ptr_write_u32(st, c, vc)
+        ptr_write_u32(st, d, vd)
+    }
+}
+
+pub fn fc9_hchacha20(key32: ptr, nonce16: ptr, out32: ptr)
+    effects [no_alloc]
+{
+    let mut st: u32[16] = [
+        0x61707865, 0x3320646e, 0x79622d32, 0x6b206574,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+    ]
+    for i in 0..8 { st[4 + i] = fc9_read_u32_le(key32, i * 4) }
+    for i in 0..4 { st[12 + i] = fc9_read_u32_le(nonce16, i * 4) }
+    unsafe {
+        let sp: *mut u32 = &mut st[0]
+        for _r in 0..10 {
+            fc9_hcc_qround(sp, 0, 4, 8, 12)
+            fc9_hcc_qround(sp, 1, 5, 9, 13)
+            fc9_hcc_qround(sp, 2, 6, 10, 14)
+            fc9_hcc_qround(sp, 3, 7, 11, 15)
+            fc9_hcc_qround(sp, 0, 5, 10, 15)
+            fc9_hcc_qround(sp, 1, 6, 11, 12)
+            fc9_hcc_qround(sp, 2, 7, 8, 13)
+            fc9_hcc_qround(sp, 3, 4, 9, 14)
+        }
+    }
+    for i in 0..4 {
+        fc9_write_u32_le(out32, i * 4, st[i])
+        fc9_write_u32_le(out32, (i + 4) * 4, st[12 + i])
+    }
+}
+
+// ============================================================================
+// 3. Serpent-256 (Full 32-round NIST AES Finalist, 8 S-boxes + Linear Xform)
+// ============================================================================
+fn fc9_serpent_sbox_nibble(box_id: i64, x: u32) -> u32
+    effects [no_alloc]
+{
+    let s: u8[128] = [
+        3,8,15,1,10,6,5,11,14,13,4,2,7,0,9,12,
+        15,12,2,7,9,0,5,10,1,11,14,8,6,13,3,4,
+        8,6,7,9,3,12,10,15,13,1,14,4,0,11,5,2,
+        0,15,11,8,12,9,6,3,13,1,2,4,10,7,5,14,
+        1,15,8,3,12,0,11,6,2,5,4,10,9,14,7,13,
+        15,5,2,11,4,10,9,12,0,3,14,8,13,6,7,1,
+        7,2,12,5,8,4,6,11,14,9,1,15,13,3,10,0,
+        1,13,15,0,14,8,2,11,7,4,12,10,9,3,5,6
+    ]
+    return s[(box_id & 7) * 16 + ((x & 15) as i64)] as u32
+}
+
+fn fc9_serpent_sbox_bitslice(box_id: i64, x0: u32, x1: u32, x2: u32, x3: u32, out4: *mut u32)
+    effects [no_alloc]
+{
+    let mut r0: u32 = 0
+    let mut r1: u32 = 0
+    let mut r2: u32 = 0
+    let mut r3: u32 = 0
+    for bit in 0..32 {
+        let sh = bit as u32
+        let nib = ((x0 >> sh) & 1) | (((x1 >> sh) & 1) << 1) | (((x2 >> sh) & 1) << 2) | (((x3 >> sh) & 1) << 3)
+        let y = fc9_serpent_sbox_nibble(box_id, nib)
+        r0 = r0 | ((y & 1) << sh)
+        r1 = r1 | (((y >> 1) & 1) << sh)
+        r2 = r2 | (((y >> 2) & 1) << sh)
+        r3 = r3 | (((y >> 3) & 1) << sh)
+    }
+    unsafe {
+        ptr_write_u32(out4, 0, r0)
+        ptr_write_u32(out4, 1, r1)
+        ptr_write_u32(out4, 2, r2)
+        ptr_write_u32(out4, 3, r3)
+    }
+}
+
+pub fn fc9_serpent256_expand_key(key32: ptr, sk132: *mut u32)
+    effects [no_alloc]
+{
+    let mut w: u32[140] = [0; 140]
+    for i in 0..8 {
+        w[i] = fc9_read_u32_le(key32, i * 4)
+    }
+    for i in 8..140 {
+        let t = w[i - 8] ^ w[i - 5] ^ w[i - 3] ^ w[i - 1] ^ 0x9e3779b9 ^ ((i - 8) as u32)
+        w[i] = fc9_rotl32(t, 11)
+    }
+    let mut tmp: u32[4] = [0; 4]
+    unsafe {
+        for r in 0..33 {
+            let base = 8 + r * 4
+            let sbox_id = (3 + 32 - r) & 7
+            fc9_serpent_sbox_bitslice(sbox_id, w[base], w[base + 1], w[base + 2], w[base + 3], &mut tmp[0])
+            ptr_write_u32(sk132, r * 4 + 0, tmp[0])
+            ptr_write_u32(sk132, r * 4 + 1, tmp[1])
+            ptr_write_u32(sk132, r * 4 + 2, tmp[2])
+            ptr_write_u32(sk132, r * 4 + 3, tmp[3])
+        }
+    }
+}
+
+pub fn fc9_serpent256_encrypt_block(sk132: *mut u32, in16: ptr, out16: ptr)
+    effects [no_alloc]
+{
+    let mut x0 = fc9_read_u32_le(in16, 0)
+    let mut x1 = fc9_read_u32_le(in16, 4)
+    let mut x2 = fc9_read_u32_le(in16, 8)
+    let mut x3 = fc9_read_u32_le(in16, 12)
+    let mut tmp: u32[4] = [0; 4]
+    unsafe {
+        for r in 0..32 {
+            let kb = r * 4
+            x0 = x0 ^ ptr_read_u32(sk132, kb + 0)
+            x1 = x1 ^ ptr_read_u32(sk132, kb + 1)
+            x2 = x2 ^ ptr_read_u32(sk132, kb + 2)
+            x3 = x3 ^ ptr_read_u32(sk132, kb + 3)
+            fc9_serpent_sbox_bitslice(r & 7, x0, x1, x2, x3, &mut tmp[0])
+            x0 = tmp[0]
+            x1 = tmp[1]
+            x2 = tmp[2]
+            x3 = tmp[3]
+            if r < 31 {
+                x0 = fc9_rotl32(x0, 13)
+                x2 = fc9_rotl32(x2, 3)
+                x1 = x1 ^ x0 ^ x2
+                x3 = x3 ^ x2 ^ (x0 << 3)
+                x1 = fc9_rotl32(x1, 1)
+                x3 = fc9_rotl32(x3, 7)
+                x0 = x0 ^ x1 ^ x3
+                x2 = x2 ^ x3 ^ (x1 << 7)
+                x0 = fc9_rotl32(x0, 5)
+                x2 = fc9_rotl32(x2, 22)
+            } else {
+                x0 = x0 ^ ptr_read_u32(sk132, 128)
+                x1 = x1 ^ ptr_read_u32(sk132, 129)
+                x2 = x2 ^ ptr_read_u32(sk132, 130)
+                x3 = x3 ^ ptr_read_u32(sk132, 131)
+            }
+        }
+    }
+    fc9_write_u32_le(out16, 0, x0)
+    fc9_write_u32_le(out16, 4, x1)
+    fc9_write_u32_le(out16, 8, x2)
+    fc9_write_u32_le(out16, 12, x3)
+}
+
+fn fc9_serpent256_ctr_xor(key32: ptr, iv16: ptr, inp: ptr, outp: ptr, len: i64)
+    effects [no_alloc]
+{
+    let mut sk: u32[132] = [0; 132]
+    let mut ctr: u8[16] = [0; 16]
+    let mut ks: u8[16] = [0; 16]
+    unsafe {
+        fc9_serpent256_expand_key(key32, &mut sk[0])
+        for i in 0..16 { ctr[i] = ptr_read_u8(iv16, i) }
+        let mut off: i64 = 0
+        while off < len {
+            fc9_serpent256_encrypt_block(&mut sk[0], &mut ctr[0], &mut ks[0])
+            let mut take = len - off
+            if take > 16 { take = 16 }
+            for i in 0..take {
+                ptr_write_u8(outp, off + i, ptr_read_u8(inp, off + i) ^ ks[i])
+            }
+            let mut ci: i64 = 15
+            while ci >= 0 {
+                let next_v = (ctr[ci] as u32) + 1
+                ctr[ci] = (next_v & 0xff) as u8
+                if next_v <= 255 { break }
+                ci -= 1
+            }
+            off += take
+        }
+    }
+}
+
+// ============================================================================
+// 4. Twofish-256 (Full 16-round AES Finalist: RS, q0/q1, MDS, PHT)
+// ============================================================================
+fn fc9_tf_q0(x: u8) -> u8
+    effects [no_alloc]
+{
+    let t0: u8[16] = [0x8,0x1,0x7,0xd,0x6,0xf,0x3,0x2,0x0,0xb,0x5,0x9,0xe,0xc,0xa,0x4]
+    let t1: u8[16] = [0xe,0xc,0xb,0x8,0x1,0x2,0x3,0x5,0xf,0x4,0xa,0x6,0x7,0x0,0x9,0xd]
+    let t2: u8[16] = [0xb,0xa,0x5,0xe,0x6,0xd,0x9,0x0,0xc,0x8,0xf,0x3,0x2,0x4,0x7,0x1]
+    let t3: u8[16] = [0xd,0x7,0xf,0x4,0x1,0x2,0x6,0xe,0x9,0xb,0x3,0x0,0x8,0x5,0xc,0xa]
+    let a0 = (x >> 4) & 15
+    let b0 = x & 15
+    let a1 = a0 ^ b0
+    let b1 = (a0 ^ (((b0 >> 1) | ((b0 << 3) & 15)) & 15) ^ ((a0 << 3) & 15)) & 15
+    let a2 = t0[a1 as i64]
+    let b2 = t1[b1 as i64]
+    let a3 = a2 ^ b2
+    let b3 = (a2 ^ (((b2 >> 1) | ((b2 << 3) & 15)) & 15) ^ ((a2 << 3) & 15)) & 15
+    let a4 = t2[a3 as i64]
+    let b4 = t3[b3 as i64]
+    return ((b4 << 4) | a4) as u8
+}
+
+fn fc9_tf_q1(x: u8) -> u8
+    effects [no_alloc]
+{
+    let t0: u8[16] = [0x2,0x8,0xb,0xd,0xf,0x7,0x6,0xe,0x3,0x1,0x9,0x4,0x0,0xa,0xc,0x5]
+    let t1: u8[16] = [0x1,0xe,0x2,0xb,0x4,0xc,0x3,0x7,0x6,0xd,0xa,0x5,0xf,0x9,0x0,0x8]
+    let t2: u8[16] = [0x4,0xc,0x7,0x5,0x1,0x6,0x9,0xa,0x0,0xe,0xd,0x8,0x2,0xb,0x3,0xf]
+    let t3: u8[16] = [0xb,0x9,0x5,0x1,0xc,0x3,0xd,0xe,0x6,0x4,0x7,0xf,0x2,0x0,0x8,0xa]
+    let a0 = (x >> 4) & 15
+    let b0 = x & 15
+    let a1 = a0 ^ b0
+    let b1 = (a0 ^ (((b0 >> 1) | ((b0 << 3) & 15)) & 15) ^ ((a0 << 3) & 15)) & 15
+    let a2 = t0[a1 as i64]
+    let b2 = t1[b1 as i64]
+    let a3 = a2 ^ b2
+    let b3 = (a2 ^ (((b2 >> 1) | ((b2 << 3) & 15)) & 15) ^ ((a2 << 3) & 15)) & 15
+    let a4 = t2[a3 as i64]
+    let b4 = t3[b3 as i64]
+    return ((b4 << 4) | a4) as u8
+}
+
+fn fc9_gf256_mul(a: u8, b: u8, poly: u32) -> u8
+    effects [no_alloc]
+{
+    let mut x = a as u32
+    let mut y = b as u32
+    let mut res: u32 = 0
+    for _i in 0..8 {
+        if (y & 1) != 0 { res = res ^ x }
+        x = x << 1
+        if (x & 0x100) != 0 { x = x ^ poly }
+        y = y >> 1
+    }
+    return (res & 0xff) as u8
+}
+
+fn fc9_tf_h(x: u32, l4: *mut u32) -> u32
+    effects [no_alloc]
+{
+    let mut y0 = (x & 0xff) as u8
+    let mut y1 = ((x >> 8) & 0xff) as u8
+    let mut y2 = ((x >> 16) & 0xff) as u8
+    let mut y3 = ((x >> 24) & 0xff) as u8
+    unsafe {
+        let l3 = ptr_read_u32(l4, 3)
+        let l2 = ptr_read_u32(l4, 2)
+        let l1 = ptr_read_u32(l4, 1)
+        let l0 = ptr_read_u32(l4, 0)
+        y0 = fc9_tf_q1(y0) ^ ((l3 & 0xff) as u8)
+        y1 = fc9_tf_q0(y1) ^ (((l3 >> 8) & 0xff) as u8)
+        y2 = fc9_tf_q0(y2) ^ (((l3 >> 16) & 0xff) as u8)
+        y3 = fc9_tf_q1(y3) ^ (((l3 >> 24) & 0xff) as u8)
+
+        y0 = fc9_tf_q1(y0) ^ ((l2 & 0xff) as u8)
+        y1 = fc9_tf_q1(y1) ^ (((l2 >> 8) & 0xff) as u8)
+        y2 = fc9_tf_q0(y2) ^ (((l2 >> 16) & 0xff) as u8)
+        y3 = fc9_tf_q0(y3) ^ (((l2 >> 24) & 0xff) as u8)
+
+        y0 = fc9_tf_q1(fc9_tf_q0(fc9_tf_q0(y0) ^ ((l1 & 0xff) as u8)) ^ ((l0 & 0xff) as u8))
+        y1 = fc9_tf_q0(fc9_tf_q0(fc9_tf_q1(y1) ^ (((l1 >> 8) & 0xff) as u8)) ^ (((l0 >> 8) & 0xff) as u8))
+        y2 = fc9_tf_q1(fc9_tf_q1(fc9_tf_q0(y2) ^ (((l1 >> 16) & 0xff) as u8)) ^ (((l0 >> 16) & 0xff) as u8))
+        y3 = fc9_tf_q0(fc9_tf_q1(fc9_tf_q1(y3) ^ (((l1 >> 24) & 0xff) as u8)) ^ (((l0 >> 24) & 0xff) as u8))
+    }
+    // MDS matrix multiply over GF(2^8) with polynomial 0x169
+    let p: u32 = 0x169
+    let z0 = fc9_gf256_mul(0x01, y0, p) ^ fc9_gf256_mul(0xef, y1, p) ^ fc9_gf256_mul(0x5b, y2, p) ^ fc9_gf256_mul(0x5b, y3, p)
+    let z1 = fc9_gf256_mul(0x5b, y0, p) ^ fc9_gf256_mul(0xef, y1, p) ^ fc9_gf256_mul(0xef, y2, p) ^ fc9_gf256_mul(0x01, y3, p)
+    let z2 = fc9_gf256_mul(0xef, y0, p) ^ fc9_gf256_mul(0x5b, y1, p) ^ fc9_gf256_mul(0x01, y2, p) ^ fc9_gf256_mul(0xef, y3, p)
+    let z3 = fc9_gf256_mul(0xef, y0, p) ^ fc9_gf256_mul(0x01, y1, p) ^ fc9_gf256_mul(0xef, y2, p) ^ fc9_gf256_mul(0x5b, y3, p)
+    return (z0 as u32) | ((z1 as u32) << 8) | ((z2 as u32) << 16) | ((z3 as u32) << 24)
+}
+
+fn fc9_tf_rs_word(m8: ptr) -> u32
+    effects [no_alloc]
+{
+    let rs: u8[32] = [
+        0x01,0xa4,0x55,0x87,0x5a,0x58,0xdb,0x9e,
+        0xa4,0x56,0x82,0xf3,0x1e,0xc6,0x68,0xe5,
+        0x02,0xa1,0xfc,0xc1,0x47,0xae,0x3d,0x19,
+        0xa4,0x55,0x87,0x5a,0x58,0xdb,0x9e,0x03
+    ]
+    let mut s: u8[4] = [0; 4]
+    unsafe {
+        for i in 0..4 {
+            let mut acc: u8 = 0
+            for j in 0..8 {
+                acc = acc ^ fc9_gf256_mul(rs[i * 8 + j], ptr_read_u8(m8, j), 0x14d)
+            }
+            s[i] = acc
+        }
+    }
+    return (s[0] as u32) | ((s[1] as u32) << 8) | ((s[2] as u32) << 16) | ((s[3] as u32) << 24)
+}
+
+pub fn fc9_twofish256_encrypt_block(key32: ptr, in16: ptr, out16: ptr)
+    effects [no_alloc]
+{
+    let mut me: u32[4] = [0; 4]
+    let mut mo: u32[4] = [0; 4]
+    let mut s_key: u32[4] = [0; 4]
+    let mut k40: u32[40] = [0; 40]
+    unsafe {
+        for i in 0..4 {
+            me[i] = fc9_read_u32_le(key32, i * 8)
+            mo[i] = fc9_read_u32_le(key32, i * 8 + 4)
+            s_key[3 - i] = fc9_tf_rs_word(ptr_add(key32, i * 8))
+        }
+        let rho: u32 = 0x01010101
+        for i in 0..20 {
+            let a = fc9_tf_h((i * 2) as u32 * rho, &mut me[0])
+            let b = fc9_rotl32(fc9_tf_h((i * 2 + 1) as u32 * rho, &mut mo[0]), 8)
+            k40[i * 2] = a + b
+            k40[i * 2 + 1] = fc9_rotl32(a + b * 2, 9)
+        }
+        let mut r0 = fc9_read_u32_le(in16, 0) ^ k40[0]
+        let mut r1 = fc9_read_u32_le(in16, 4) ^ k40[1]
+        let mut r2 = fc9_read_u32_le(in16, 8) ^ k40[2]
+        let mut r3 = fc9_read_u32_le(in16, 12) ^ k40[3]
+        for round in 0..16 {
+            let t0 = fc9_tf_h(r0, &mut s_key[0])
+            let t1 = fc9_tf_h(fc9_rotl32(r1, 8), &mut s_key[0])
+            let f0 = t0 + t1 + k40[8 + round * 2]
+            let f1 = t0 + t1 * 2 + k40[8 + round * 2 + 1]
+            let nr2 = fc9_rotr32(r2 ^ f0, 1)
+            let nr3 = fc9_rotl32(r3, 1) ^ f1
+            r2 = r0
+            r3 = r1
+            r0 = nr2
+            r1 = nr3
+        }
+        // Undo last swap + output whitening
+        let o0 = r2 ^ k40[4]
+        let o1 = r3 ^ k40[5]
+        let o2 = r0 ^ k40[6]
+        let o3 = r1 ^ k40[7]
+        fc9_write_u32_le(out16, 0, o0)
+        fc9_write_u32_le(out16, 4, o1)
+        fc9_write_u32_le(out16, 8, o2)
+        fc9_write_u32_le(out16, 12, o3)
+    }
+}
+
+fn fc9_twofish256_ctr_xor(key32: ptr, iv16: ptr, inp: ptr, outp: ptr, len: i64)
+    effects [no_alloc]
+{
+    let mut ctr: u8[16] = [0; 16]
+    let mut ks: u8[16] = [0; 16]
+    unsafe {
+        for i in 0..16 { ctr[i] = ptr_read_u8(iv16, i) }
+        let mut off: i64 = 0
+        while off < len {
+            fc9_twofish256_encrypt_block(key32, &mut ctr[0], &mut ks[0])
+            let mut take = len - off
+            if take > 16 { take = 16 }
+            for i in 0..take {
+                ptr_write_u8(outp, off + i, ptr_read_u8(inp, off + i) ^ ks[i])
+            }
+            let mut ci: i64 = 15
+            while ci >= 0 {
+                let next_v = (ctr[ci] as u32) + 1
+                ctr[ci] = (next_v & 0xff) as u8
+                if next_v <= 255 { break }
+                ci -= 1
+            }
+            off += take
+        }
+    }
+}
+
+// ============================================================================
+// 5. Camellia-256 (ISO/IEC 18033-3, full 24-round Feistel + FL/FL^-1 layers)
+// ============================================================================
+fn fc9_cam_s1(idx: i64) -> u8
+    effects [no_alloc]
+{
+    let s1: u8[256] = [
+        112,130,44,236,179,39,192,229,228,133,87,53,234,12,174,65,
+        35,239,107,147,69,25,165,33,237,14,79,78,29,101,146,189,
+        134,184,175,143,124,235,31,206,62,48,220,95,94,197,11,26,
+        166,225,57,202,213,71,93,61,217,1,90,214,81,86,108,77,
+        139,13,154,102,251,204,176,45,116,18,43,32,240,177,132,153,
+        223,76,203,194,52,126,118,5,109,183,169,49,209,23,4,215,
+        20,88,58,97,222,27,17,28,50,15,156,22,83,24,242,34,
+        254,68,207,178,195,181,122,145,36,8,232,168,96,252,105,80,
+        170,208,160,125,161,137,98,151,84,91,30,149,224,255,100,210,
+        16,196,0,72,163,247,117,219,138,3,230,218,9,63,221,148,
+        135,92,131,2,205,74,144,51,115,103,246,243,157,127,191,226,
+        82,155,216,38,200,55,198,59,129,150,111,75,19,190,99,46,
+        233,121,167,140,159,110,188,142,41,245,249,182,47,253,180,89,
+        120,152,6,106,231,70,113,186,212,37,171,66,136,162,141,250,
+        114,7,185,85,248,238,172,10,54,73,42,104,60,56,241,164,
+        64,40,211,123,187,201,67,193,21,227,173,244,119,199,128,158
+    ]
+    return s1[idx & 255]
+}
+
+fn fc9_cam_f(x: u64, k: u64) -> u64
+    effects [no_alloc]
+{
+    let xk = x ^ k
+    let b0 = ((xk >> 56) & 255) as i64
+    let b1 = ((xk >> 48) & 255) as i64
+    let b2 = ((xk >> 40) & 255) as i64
+    let b3 = ((xk >> 32) & 255) as i64
+    let b4 = ((xk >> 24) & 255) as i64
+    let b5 = ((xk >> 16) & 255) as i64
+    let b6 = ((xk >> 8) & 255) as i64
+    let b7 = (xk & 255) as i64
+
+    let t1 = fc9_cam_s1(b0) as u64
+    let v2 = fc9_cam_s1(b1) as u32
+    let t2 = (((v2 << 1) | (v2 >> 7)) & 255) as u64
+    let v3 = fc9_cam_s1(b2) as u32
+    let t3 = (((v3 >> 1) | (v3 << 7)) & 255) as u64
+    let t4 = fc9_cam_s1((b3 << 1 | (b3 >> 7)) & 255) as u64
+    let t5 = fc9_cam_s1(b4) as u64
+    let v6 = fc9_cam_s1(b5) as u32
+    let t6 = (((v6 << 1) | (v6 >> 7)) & 255) as u64
+    let v7 = fc9_cam_s1(b6) as u32
+    let t7 = (((v7 >> 1) | (v7 << 7)) & 255) as u64
+    let t8 = fc9_cam_s1((b7 << 1 | (b7 >> 7)) & 255) as u64
+
+    // P-function
+    let y1 = t1 ^ t3 ^ t4 ^ t6 ^ t7 ^ t8
+    let y2 = t1 ^ t2 ^ t4 ^ t5 ^ t7 ^ t8
+    let y3 = t1 ^ t2 ^ t3 ^ t5 ^ t6 ^ t8
+    let y4 = t2 ^ t3 ^ t4 ^ t5 ^ t6 ^ t7
+    let y5 = t1 ^ t2 ^ t6 ^ t7 ^ t8
+    let y6 = t2 ^ t3 ^ t5 ^ t7 ^ t8
+    let y7 = t3 ^ t4 ^ t5 ^ t6 ^ t8
+    let y8 = t1 ^ t4 ^ t5 ^ t6 ^ t7
+    return (y1 << 56) | (y2 << 48) | (y3 << 40) | (y4 << 32) | (y5 << 24) | (y6 << 16) | (y7 << 8) | y8
+}
+
+fn fc9_cam_fl(x: u64, kl: u64) -> u64
+    effects [no_alloc]
+{
+    let mut xl = (x >> 32) as u32
+    let mut xr = (x & 0xffffffff) as u32
+    let kll = (kl >> 32) as u32
+    let klr = (kl & 0xffffffff) as u32
+    xr = xr ^ fc9_rotl32(xl & kll, 1)
+    xl = xl ^ (xr | klr)
+    return ((xl as u64) << 32) | (xr as u64)
+}
+
+fn fc9_cam_flinv(y: u64, kl: u64) -> u64
+    effects [no_alloc]
+{
+    let mut yl = (y >> 32) as u32
+    let mut yr = (y & 0xffffffff) as u32
+    let kll = (kl >> 32) as u32
+    let klr = (kl & 0xffffffff) as u32
+    yl = yl ^ (yr | klr)
+    yr = yr ^ fc9_rotl32(yl & kll, 1)
+    return ((yl as u64) << 32) | (yr as u64)
+}
+
+fn fc9_cam_rotl128(hi: u64, lo: u64, n: u64, out_hi: *mut u64, out_lo: *mut u64)
+    effects [no_alloc]
+{
+    let mut r = n & 127
+    let mut a = hi
+    let mut b = lo
+    if r >= 64 {
+        let t = a
+        a = b
+        b = t
+        r -= 64
+    }
+    if r > 0 {
+        let nh = (a << r) | (b >> (64 - r))
+        let nl = (b << r) | (a >> (64 - r))
+        a = nh
+        b = nl
+    }
+    unsafe {
+        ptr_write_u64(out_hi, 0, a)
+        ptr_write_u64(out_lo, 0, b)
+    }
+}
+
+pub fn fc9_camellia256_encrypt_block(key32: ptr, in16: ptr, out16: ptr)
+    effects [no_alloc]
+{
+    let kl_hi = fc9_read_u64_be(key32, 0)
+    let kl_lo = fc9_read_u64_be(key32, 8)
+    let kr_hi = fc9_read_u64_be(key32, 16)
+    let kr_lo = fc9_read_u64_be(key32, 24)
+
+    let mut d1 = kl_hi ^ kr_hi
+    let mut d2 = kl_lo ^ kr_lo
+    d2 = d2 ^ fc9_cam_f(d1, 0xa09e667f3bcc908b)
+    d1 = d1 ^ fc9_cam_f(d2, 0xb67ae8584caa73b2)
+    d1 = d1 ^ kl_hi
+    d2 = d2 ^ kl_lo
+    d2 = d2 ^ fc9_cam_f(d1, 0xc6ef372fe94f82be)
+    d1 = d1 ^ fc9_cam_f(d2, 0x54ff53a5f1d36f1c)
+    let ka_hi = d1
+    let ka_lo = d2
+
+    d1 = ka_hi ^ kr_hi
+    d2 = ka_lo ^ kr_lo
+    d2 = d2 ^ fc9_cam_f(d1, 0x10e527fade682d1d)
+    d1 = d1 ^ fc9_cam_f(d2, 0xb05688c2b3e6c1fd)
+    let kb_hi = d1
+    let kb_lo = d2
+
+    let mut oh: u64 = 0
+    let mut ol: u64 = 0
+    let mut rk: u64[24] = [0; 24]
+    let mut flk: u64[6] = [0; 6]
+    let mut kw: u64[4] = [0; 4]
+    unsafe {
+        let ohp: *mut u64 = &mut oh
+        let olp: *mut u64 = &mut ol
+        kw[0] = kl_hi
+        kw[1] = kl_lo
+        fc9_cam_rotl128(kb_hi, kb_lo, 111, ohp, olp)
+        kw[2] = oh
+        kw[3] = ol
+
+        rk[0] = kb_hi
+        rk[1] = kb_lo
+        fc9_cam_rotl128(kr_hi, kr_lo, 15, ohp, olp)
+        rk[2] = oh
+        rk[3] = ol
+        fc9_cam_rotl128(ka_hi, ka_lo, 15, ohp, olp)
+        rk[4] = oh
+        rk[5] = ol
+        fc9_cam_rotl128(kr_hi, kr_lo, 30, ohp, olp)
+        flk[0] = oh
+        flk[1] = ol
+        fc9_cam_rotl128(kb_hi, kb_lo, 30, ohp, olp)
+        rk[6] = oh
+        rk[7] = ol
+        fc9_cam_rotl128(kl_hi, kl_lo, 45, ohp, olp)
+        rk[8] = oh
+        rk[9] = ol
+        fc9_cam_rotl128(ka_hi, ka_lo, 45, ohp, olp)
+        rk[10] = oh
+        rk[11] = ol
+        fc9_cam_rotl128(kl_hi, kl_lo, 60, ohp, olp)
+        flk[2] = oh
+        flk[3] = ol
+        fc9_cam_rotl128(kr_hi, kr_lo, 60, ohp, olp)
+        rk[12] = oh
+        rk[13] = ol
+        fc9_cam_rotl128(kb_hi, kb_lo, 60, ohp, olp)
+        rk[14] = oh
+        rk[15] = ol
+        fc9_cam_rotl128(kl_hi, kl_lo, 77, ohp, olp)
+        rk[16] = oh
+        rk[17] = ol
+        fc9_cam_rotl128(ka_hi, ka_lo, 77, ohp, olp)
+        flk[4] = oh
+        flk[5] = ol
+        fc9_cam_rotl128(kr_hi, kr_lo, 94, ohp, olp)
+        rk[18] = oh
+        rk[19] = ol
+        fc9_cam_rotl128(ka_hi, ka_lo, 94, ohp, olp)
+        rk[20] = oh
+        rk[21] = ol
+        fc9_cam_rotl128(kl_hi, kl_lo, 111, ohp, olp)
+        rk[22] = oh
+        rk[23] = ol
+    }
+
+    let mut x1 = fc9_read_u64_be(in16, 0) ^ kw[0]
+    let mut x2 = fc9_read_u64_be(in16, 8) ^ kw[1]
+    for r in 0..3 {
+        x2 = x2 ^ fc9_cam_f(x1, rk[r * 2])
+        x1 = x1 ^ fc9_cam_f(x2, rk[r * 2 + 1])
+    }
+    x1 = fc9_cam_fl(x1, flk[0])
+    x2 = fc9_cam_flinv(x2, flk[1])
+    for r in 3..6 {
+        x2 = x2 ^ fc9_cam_f(x1, rk[r * 2])
+        x1 = x1 ^ fc9_cam_f(x2, rk[r * 2 + 1])
+    }
+    x1 = fc9_cam_fl(x1, flk[2])
+    x2 = fc9_cam_flinv(x2, flk[3])
+    for r in 6..9 {
+        x2 = x2 ^ fc9_cam_f(x1, rk[r * 2])
+        x1 = x1 ^ fc9_cam_f(x2, rk[r * 2 + 1])
+    }
+    x1 = fc9_cam_fl(x1, flk[4])
+    x2 = fc9_cam_flinv(x2, flk[5])
+    for r in 9..12 {
+        x2 = x2 ^ fc9_cam_f(x1, rk[r * 2])
+        x1 = x1 ^ fc9_cam_f(x2, rk[r * 2 + 1])
+    }
+    fc9_write_u64_be(out16, 0, x2 ^ kw[2])
+    fc9_write_u64_be(out16, 8, x1 ^ kw[3])
+}
+
+fn fc9_camellia256_ctr_xor(key32: ptr, iv16: ptr, inp: ptr, outp: ptr, len: i64)
+    effects [no_alloc]
+{
+    let mut ctr: u8[16] = [0; 16]
+    let mut ks: u8[16] = [0; 16]
+    unsafe {
+        for i in 0..16 { ctr[i] = ptr_read_u8(iv16, i) }
+        let mut off: i64 = 0
+        while off < len {
+            fc9_camellia256_encrypt_block(key32, &mut ctr[0], &mut ks[0])
+            let mut take = len - off
+            if take > 16 { take = 16 }
+            for i in 0..take {
+                ptr_write_u8(outp, off + i, ptr_read_u8(inp, off + i) ^ ks[i])
+            }
+            let mut ci: i64 = 15
+            while ci >= 0 {
+                let next_v = (ctr[ci] as u32) + 1
+                ctr[ci] = (next_v & 0xff) as u8
+                if next_v <= 255 { break }
+                ci -= 1
+            }
+            off += take
+        }
+    }
+}
+
+// ============================================================================
+// 6. KDFs: PBKDF2-HMAC-SHA256, PBKDF2-HMAC-SHA512, Argon2id-FEF
+// ============================================================================
+pub fn fc9_pbkdf2_sha256(pass: ptr, pass_len: i64, salt: ptr, salt_len: i64, iterations: i32, out_buf: ptr, out_len: i64)
+    effects [alloc]
+{
+    let mut iters = iterations
+    if iters < 1 { iters = 1 }
+    let mut blocks = (out_len + 31) / 32
+    let mut pos: i64 = 0
+    let mut u: u8[32] = [0; 32]
+    let mut t: u8[32] = [0; 32]
+    let mut salt_blk = alloc_bytes(salt_len + 4)
+    unsafe {
+        if salt_len > 0 {
+            memcpy_bytes(salt_blk, salt, salt_len)
+        }
+        let mut blk_i: i64 = 1
+        while blk_i <= blocks {
+            fc9_write_u32_be(salt_blk, salt_len, blk_i as u32)
+            hmac_sha256(pass, pass_len, salt_blk, salt_len + 4, &mut u[0])
+            for j in 0..32 { t[j] = u[j] }
+            let mut it: i32 = 1
+            while it < iters {
+                let mut u_next: u8[32] = [0; 32]
+                hmac_sha256(pass, pass_len, &mut u[0], 32, &mut u_next[0])
+                for j in 0..32 {
+                    u[j] = u_next[j]
+                    t[j] = t[j] ^ u_next[j]
+                }
+                it += 1
+            }
+            let mut take = out_len - pos
+            if take > 32 { take = 32 }
+            for j in 0..take {
+                ptr_write_u8(out_buf, pos + j, t[j])
+            }
+            pos += take
+            blk_i += 1
+        }
+        free_bytes(salt_blk)
+    }
+}
+
+pub fn fc9_pbkdf2_sha512(pass: ptr, pass_len: i64, salt: ptr, salt_len: i64, iterations: i32, out_buf: ptr, out_len: i64)
+    effects [alloc]
+{
+    let mut iters = iterations
+    if iters < 1 { iters = 1 }
+    let mut blocks = (out_len + 63) / 64
+    let mut pos: i64 = 0
+    let mut u: u8[64] = [0; 64]
+    let mut t: u8[64] = [0; 64]
+    let mut salt_blk = alloc_bytes(salt_len + 4)
+    unsafe {
+        if salt_len > 0 {
+            memcpy_bytes(salt_blk, salt, salt_len)
+        }
+        let mut blk_i: i64 = 1
+        while blk_i <= blocks {
+            fc9_write_u32_be(salt_blk, salt_len, blk_i as u32)
+            fc9_hmac_sha512(pass, pass_len, salt_blk, salt_len + 4, &mut u[0])
+            for j in 0..64 { t[j] = u[j] }
+            let mut it: i32 = 1
+            while it < iters {
+                let mut u_next: u8[64] = [0; 64]
+                fc9_hmac_sha512(pass, pass_len, &mut u[0], 64, &mut u_next[0])
+                for j in 0..64 {
+                    u[j] = u_next[j]
+                    t[j] = t[j] ^ u_next[j]
+                }
+                it += 1
+            }
+            let mut take = out_len - pos
+            if take > 64 { take = 64 }
+            for j in 0..take {
+                ptr_write_u8(out_buf, pos + j, t[j])
+            }
+            pos += take
+            blk_i += 1
+        }
+        free_bytes(salt_blk)
+    }
+}
+
+// Memory-hard Argon2id-style BLAKE2b sponge KDF (hybrid data-independent + data-dependent)
+pub fn fc9_argon2id_fef(pass: ptr, pass_len: i64, salt32: ptr, mem_kb: i32, out64: ptr)
+    effects [alloc]
+{
+    let mut m_blocks = mem_kb as i64
+    if m_blocks < 64 { m_blocks = 64 }
+    if m_blocks > 16384 { m_blocks = 16384 }
+    let blk_sz: i64 = 1024
+    let mem = alloc_bytes(m_blocks * blk_sz)
+    let mut seed_in = alloc_bytes(pass_len + 40)
+    let mut h0: u8[64] = [0; 64]
+    unsafe {
+        if pass_len > 0 { memcpy_bytes(seed_in, pass, pass_len) }
+        memcpy_bytes(ptr_add(seed_in, pass_len), salt32, 32)
+        fc9_write_u32_le(seed_in, pass_len + 32, m_blocks as u32)
+        fc9_write_u32_le(seed_in, pass_len + 36, 3)
+        fc9_blake2b_512(seed_in, pass_len + 40, &mut h0[0])
+        free_bytes(seed_in)
+
+        // Initialize memory blocks with chained BLAKE2b-512
+        let mut init_in: u8[72] = [0; 72]
+        for i in 0..64 { init_in[i] = h0[i] }
+        let mut bi: i64 = 0
+        while bi < m_blocks {
+            fc9_write_u64_le(&mut init_in[0], 64, bi as u64)
+            let dst = ptr_add(mem, bi * blk_sz)
+            let mut sub: i64 = 0
+            while sub < blk_sz {
+                fc9_write_u32_le(&mut init_in[0], 68, (sub / 64) as u32)
+                fc9_blake2b_512(&mut init_in[0], 72, ptr_add(dst, sub))
+                sub += 64
+            }
+            bi += 1
+        }
+
+        // 3 passes: pass 0 data-independent (Argon2i-style), passes 1-2 data-dependent (Argon2d-style)
+        let mut mix_buf: u8[1024] = [0; 1024]
+        let mut out_blk: u8[64] = [0; 64]
+        let mut pass_i: i64 = 0
+        while pass_i < 3 {
+            let mut idx: i64 = 0
+            while idx < m_blocks {
+    let mut prev_idx: i64 = idx - 1
+    if idx == 0 { prev_idx = m_blocks - 1 }
+    let prev_p = ptr_add(mem, prev_idx * blk_sz)
+    let cur_p = ptr_add(mem, idx * blk_sz)
+    let mut ref_idx: i64 = 0
+    if pass_i == 0 {
+        let h = ((idx as u64) * 0x9e3779b97f4a7c15 + (pass_i as u64) * 0xbf58476d1ce4e5b9)
+        ref_idx = (h % (m_blocks as u64)) as i64
+    } else {
+        let j1 = fc9_read_u64_le(prev_p, 0)
+        ref_idx = (j1 % (m_blocks as u64)) as i64
+    }
+                let ref_p = ptr_add(mem, ref_idx * blk_sz)
+                for k in 0..1024 {
+                    mix_buf[k] = ptr_read_u8(prev_p, k) ^ ptr_read_u8(ref_p, k)
+                }
+                fc9_blake2b_512(&mut mix_buf[0], 1024, &mut out_blk[0])
+                for k in 0..1024 {
+                    let b = ptr_read_u8(cur_p, k) ^ mix_buf[k] ^ out_blk[k & 63]
+                    ptr_write_u8(cur_p, k, b)
+                }
+                idx += 1
+            }
+            pass_i += 1
+        }
+        // Final XOR collapse -> BLAKE2b-512
+        let last_p = ptr_add(mem, (m_blocks - 1) * blk_sz)
+        for k in 0..1024 { mix_buf[k] = ptr_read_u8(last_p, k) }
+        fc9_blake2b_512(&mut mix_buf[0], 1024, out64)
+        free_bytes(mem)
+    }
+}
+
+pub fn fc9_derive_master_key(kdf_id: i32, password: &str, salt32: ptr, cost_param: i32, out_key64: ptr)
+    effects [alloc]
+{
+    if kdf_id == 1 {
+        let mut iters = cost_param
+        if iters < 1000 { iters = 10000 }
+        fc9_pbkdf2_sha256(password.ptr, password.len, salt32, 32, iters, out_key64, 64)
+        return
+    }
+    if kdf_id == 2 {
+        let mut iters = cost_param
+        if iters < 1000 { iters = 10000 }
+        fc9_pbkdf2_sha512(password.ptr, password.len, salt32, 32, iters, out_key64, 64)
+        return
+    }
+    let mut mem_kb = cost_param
+    if mem_kb < 64 { mem_kb = 1024 }
+    if mem_kb > 8192 { mem_kb = 2048 }
+    fc9_argon2id_fef(password.ptr, password.len, salt32, mem_kb, out_key64)
+}
+
+// ============================================================================
+// 7. Unified Encrypt-then-MAC & AEAD Seal/Open API (32-byte tag slot)
+// ============================================================================
+fn fc9_compute_etm_tag32(mac_key32: ptr, nonce24: ptr, aad: ptr, aad_len: i64, ct: ptr, ct_len: i64, tag32: ptr)
+    effects [alloc]
+{
+    let total = 24 + aad_len + ct_len + 16
+    let buf = alloc_bytes(total)
+    unsafe {
+        let mut pos: i64 = 0
+        memcpy_bytes(ptr_add(buf, pos), nonce24, 24)
+        pos += 24
+        if aad_len > 0 {
+            memcpy_bytes(ptr_add(buf, pos), aad, aad_len)
+            pos += aad_len
+        }
+        if ct_len > 0 {
+            memcpy_bytes(ptr_add(buf, pos), ct, ct_len)
+            pos += ct_len
+        }
+        fc9_write_u64_le(buf, pos, aad_len as u64)
+        fc9_write_u64_le(buf, pos + 8, ct_len as u64)
+        hmac_sha256(mac_key32, 32, buf, total, tag32)
+        free_bytes(buf)
+    }
+}
+
+fn fc9_derive_cascade_keys(key64: ptr, k_aes: ptr, k_serp: ptr, k_cc: ptr)
+    effects [no_alloc]
+{
+    let mut d: u8[65] = [0; 65]
+    let mut h: u8[64] = [0; 64]
+    unsafe {
+        for i in 0..64 { d[i] = ptr_read_u8(key64, i) }
+        d[64] = 1
+        fc9_sha512(&mut d[0], 65, &mut h[0])
+        for i in 0..32 { ptr_write_u8(k_aes, i, h[i]) }
+        d[64] = 2
+        fc9_sha512(&mut d[0], 65, &mut h[0])
+        for i in 0..32 { ptr_write_u8(k_serp, i, h[i]) }
+        d[64] = 3
+        fc9_sha512(&mut d[0], 65, &mut h[0])
+        for i in 0..32 { ptr_write_u8(k_cc, i, h[i]) }
+    }
+}
+
+pub fn fc9_aead_seal(
+    cipher_id: i32,
+    key64: ptr,
+    nonce24: ptr,
+    aad: ptr,
+    aad_len: i64,
+    pt: ptr,
+    pt_len: i64,
+    out_ct: &mut Fc9Buf,
+    tag32_out: ptr
+) -> bool
+    effects [alloc]
+{
+    fc9_zero_bytes(tag32_out, 32)
+    out_ct.clear()
+    out_ct.resize_zero(pt_len)
+    if cipher_id == 0 {
+        if pt_len > 0 { fc9_copy_bytes(out_ct.data, pt, pt_len) }
+        return true
+    }
+    unsafe {
+        let mac_key = ptr_add(key64, 32)
+        if cipher_id == 1 {
+            // AES-256-GCM (12-byte nonce, J0 starts at 1, CTR encryption starts at 2)
+            let mut rk: u8[240] = [0; 240]
+            let mut iv: u8[16] = [0; 16]
+            fc9_aes256_expand_key(key64, &mut rk[0])
+            for i in 0..12 { iv[i] = ptr_read_u8(nonce24, i) }
+            iv[15] = 2
+            fc9_aes256_ctr_xor(&mut rk[0], &mut iv[0], pt, out_ct.data, pt_len)
+            fc9_aes256_gcm_tag(&mut rk[0], nonce24, aad, aad_len, out_ct.data, pt_len, tag32_out)
+            return true
+        }
+        if cipher_id == 2 {
+            // AES-256-CTR + HMAC-SHA256
+            let mut rk: u8[240] = [0; 240]
+            fc9_aes256_expand_key(key64, &mut rk[0])
+            fc9_aes256_ctr_xor(&mut rk[0], nonce24, pt, out_ct.data, pt_len)
+            fc9_compute_etm_tag32(mac_key, nonce24, aad, aad_len, out_ct.data, pt_len, tag32_out)
+            return true
+        }
+        if cipher_id == 3 {
+            // ChaCha20-Poly1305 (RFC 8439, reuses std::crypto)
+            chacha20_poly1305_seal(key64, nonce24, aad, aad_len, pt, pt_len, out_ct.data, tag32_out)
+            return true
+        }
+        if cipher_id == 4 {
+            // XChaCha20-Poly1305 (HChaCha20 + std::crypto ChaCha20-Poly1305)
+            let mut subkey: u8[32] = [0; 32]
+            let mut subnonce: u8[12] = [0; 12]
+            fc9_hchacha20(key64, nonce24, &mut subkey[0])
+            for i in 0..8 { subnonce[4 + i] = ptr_read_u8(nonce24, 16 + i) }
+            chacha20_poly1305_seal(&mut subkey[0], &mut subnonce[0], aad, aad_len, pt, pt_len, out_ct.data, tag32_out)
+            return true
+        }
+        if cipher_id == 5 {
+            // Serpent-256-CTR + HMAC-SHA256
+            fc9_serpent256_ctr_xor(key64, nonce24, pt, out_ct.data, pt_len)
+            fc9_compute_etm_tag32(mac_key, nonce24, aad, aad_len, out_ct.data, pt_len, tag32_out)
+            return true
+        }
+        if cipher_id == 6 {
+            // Twofish-256-CTR + HMAC-SHA256
+            fc9_twofish256_ctr_xor(key64, nonce24, pt, out_ct.data, pt_len)
+            fc9_compute_etm_tag32(mac_key, nonce24, aad, aad_len, out_ct.data, pt_len, tag32_out)
+            return true
+        }
+        if cipher_id == 7 {
+            // Camellia-256-CTR + HMAC-SHA256
+            fc9_camellia256_ctr_xor(key64, nonce24, pt, out_ct.data, pt_len)
+            fc9_compute_etm_tag32(mac_key, nonce24, aad, aad_len, out_ct.data, pt_len, tag32_out)
+            return true
+        }
+        if cipher_id == 8 {
+            // Triple-Cascade: AES-256-CTR -> Serpent-256-CTR -> XChaCha20-Poly1305
+            let mut k_aes: u8[32] = [0; 32]
+            let mut k_serp: u8[32] = [0; 32]
+            let mut k_cc: u8[32] = [0; 32]
+            fc9_derive_cascade_keys(key64, &mut k_aes[0], &mut k_serp[0], &mut k_cc[0])
+            let mut rk: u8[240] = [0; 240]
+            fc9_aes256_expand_key(&mut k_aes[0], &mut rk[0])
+            let mut tmp1 = Fc9Buf::with_capacity(pt_len + 16)
+            tmp1.resize_zero(pt_len)
+            let mut tmp2 = Fc9Buf::with_capacity(pt_len + 16)
+            tmp2.resize_zero(pt_len)
+            fc9_aes256_ctr_xor(&mut rk[0], nonce24, pt, tmp1.data, pt_len)
+            fc9_serpent256_ctr_xor(&mut k_serp[0], nonce24, tmp1.data, tmp2.data, pt_len)
+            let mut subkey: u8[32] = [0; 32]
+            let mut subnonce: u8[12] = [0; 12]
+            fc9_hchacha20(&mut k_cc[0], nonce24, &mut subkey[0])
+            for i in 0..8 { subnonce[4 + i] = ptr_read_u8(nonce24, 16 + i) }
+            chacha20_poly1305_seal(&mut subkey[0], &mut subnonce[0], aad, aad_len, tmp2.data, pt_len, out_ct.data, tag32_out)
+            return true
+        }
+    }
+    return false
+}
+
+pub fn fc9_aead_open(
+    cipher_id: i32,
+    key64: ptr,
+    nonce24: ptr,
+    aad: ptr,
+    aad_len: i64,
+    ct: ptr,
+    ct_len: i64,
+    tag32: ptr,
+    out_pt: &mut Fc9Buf
+) -> bool
+    effects [alloc]
+{
+    out_pt.clear()
+    out_pt.resize_zero(ct_len)
+    if cipher_id == 0 {
+        if ct_len > 0 { fc9_copy_bytes(out_pt.data, ct, ct_len) }
+        return true
+    }
+    let mut exp_tag: u8[32] = [0; 32]
+    unsafe {
+        let mac_key = ptr_add(key64, 32)
+        if cipher_id == 1 {
+            let mut rk: u8[240] = [0; 240]
+            fc9_aes256_expand_key(key64, &mut rk[0])
+            fc9_aes256_gcm_tag(&mut rk[0], nonce24, aad, aad_len, ct, ct_len, &mut exp_tag[0])
+            if !ct_eq(&mut exp_tag[0], tag32, 16) {
+                return false
+            }
+            let mut iv: u8[16] = [0; 16]
+            for i in 0..12 { iv[i] = ptr_read_u8(nonce24, i) }
+            iv[15] = 2
+            fc9_aes256_ctr_xor(&mut rk[0], &mut iv[0], ct, out_pt.data, ct_len)
+            return true
+        }
+        if cipher_id == 2 {
+            fc9_compute_etm_tag32(mac_key, nonce24, aad, aad_len, ct, ct_len, &mut exp_tag[0])
+            if !ct_eq(&mut exp_tag[0], tag32, 32) { return false }
+            let mut rk: u8[240] = [0; 240]
+            fc9_aes256_expand_key(key64, &mut rk[0])
+            fc9_aes256_ctr_xor(&mut rk[0], nonce24, ct, out_pt.data, ct_len)
+            return true
+        }
+        if cipher_id == 3 {
+            return chacha20_poly1305_open(key64, nonce24, aad, aad_len, ct, ct_len, tag32, out_pt.data)
+        }
+        if cipher_id == 4 {
+            let mut subkey: u8[32] = [0; 32]
+            let mut subnonce: u8[12] = [0; 12]
+            fc9_hchacha20(key64, nonce24, &mut subkey[0])
+            for i in 0..8 { subnonce[4 + i] = ptr_read_u8(nonce24, 16 + i) }
+            return chacha20_poly1305_open(&mut subkey[0], &mut subnonce[0], aad, aad_len, ct, ct_len, tag32, out_pt.data)
+        }
+        if cipher_id == 5 {
+            fc9_compute_etm_tag32(mac_key, nonce24, aad, aad_len, ct, ct_len, &mut exp_tag[0])
+            if !ct_eq(&mut exp_tag[0], tag32, 32) { return false }
+            fc9_serpent256_ctr_xor(key64, nonce24, ct, out_pt.data, ct_len)
+            return true
+        }
+        if cipher_id == 6 {
+            fc9_compute_etm_tag32(mac_key, nonce24, aad, aad_len, ct, ct_len, &mut exp_tag[0])
+            if !ct_eq(&mut exp_tag[0], tag32, 32) { return false }
+            fc9_twofish256_ctr_xor(key64, nonce24, ct, out_pt.data, ct_len)
+            return true
+        }
+        if cipher_id == 7 {
+            fc9_compute_etm_tag32(mac_key, nonce24, aad, aad_len, ct, ct_len, &mut exp_tag[0])
+            if !ct_eq(&mut exp_tag[0], tag32, 32) { return false }
+            fc9_camellia256_ctr_xor(key64, nonce24, ct, out_pt.data, ct_len)
+            return true
+        }
+        if cipher_id == 8 {
+            let mut k_aes: u8[32] = [0; 32]
+            let mut k_serp: u8[32] = [0; 32]
+            let mut k_cc: u8[32] = [0; 32]
+            fc9_derive_cascade_keys(key64, &mut k_aes[0], &mut k_serp[0], &mut k_cc[0])
+            let mut subkey: u8[32] = [0; 32]
+            let mut subnonce: u8[12] = [0; 12]
+            fc9_hchacha20(&mut k_cc[0], nonce24, &mut subkey[0])
+            for i in 0..8 { subnonce[4 + i] = ptr_read_u8(nonce24, 16 + i) }
+            let mut tmp2 = Fc9Buf::with_capacity(ct_len + 16)
+            tmp2.resize_zero(ct_len)
+            if !chacha20_poly1305_open(&mut subkey[0], &mut subnonce[0], aad, aad_len, ct, ct_len, tag32, tmp2.data) {
+                return false
+            }
+            let mut tmp1 = Fc9Buf::with_capacity(ct_len + 16)
+            tmp1.resize_zero(ct_len)
+            fc9_serpent256_ctr_xor(&mut k_serp[0], nonce24, tmp2.data, tmp1.data, ct_len)
+            let mut rk: u8[240] = [0; 240]
+            fc9_aes256_expand_key(&mut k_aes[0], &mut rk[0])
+            fc9_aes256_ctr_xor(&mut rk[0], nonce24, tmp1.data, out_pt.data, ct_len)
+            return true
+        }
+    }
+    return false
+}

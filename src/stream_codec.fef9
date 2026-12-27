@@ -1,0 +1,275 @@
+// FEFCON9000 v3.0 - Dedicated SIMD / AVX2 Fast Streaming Engine (FEF-STREAM, codec ID 7)
+// Pure FEF9 designed for LLVM 20 AVX2/BMI2 auto-vectorization (clang -O3 -march=native -mavx2).
+// Wire format is 100% bit-compatible with the OpenCL GPU kernel `k_gpu_fefstream_batch`:
+//   Sequence:
+//     [token: u8] = ((lit_tok << 4) | match_tok)
+//     If lit_tok == 15: [255]* [rem: u8]
+//     [literals: lit_len bytes]
+//     If not end-of-block:
+//       [offset: u16 LE]  (1..65535)
+//       If match_tok == 15: [255]* [rem: u8]   (where match_len = 4 + match_tok + extras)
+
+const FC9_CODEC_STREAM: i32 = 7
+const FC9_STREAM_HASH_BITS: i64 = 14
+const FC9_STREAM_HASH_SIZE: i64 = 16384
+const FC9_STREAM_HASH_MASK: u32 = 16383
+const FC9_STREAM_MAX_DIST: i64 = 65535
+
+// Fast non-overlapping copy via libc/LLVM AVX2 ERMS memcpy
+pub fn fc9_stream_copy32(dst: ptr, src: ptr, len: i64)
+    effects [no_alloc]
+{
+    if len <= 0 { return }
+    unsafe {
+        memcpy_bytes(dst, src, len)
+    }
+}
+
+// 8-byte word-at-a-time match length scanner (AVX2/GPR fast path)
+pub fn fc9_stream_match_len_fast(p: ptr, a: i64, b: i64, limit: i64) -> i64
+    effects [no_alloc]
+{
+    let mut l: i64 = 0
+    unsafe {
+        while l + 8 <= limit {
+            let va = fc9_read_u64_le(p, a + l)
+            let vb = fc9_read_u64_le(p, b + l)
+            if va != vb {
+                let mut diff = va ^ vb
+                while (diff & 255) == 0 {
+                    diff = diff >> 8
+                    l += 1
+                }
+                return l
+            }
+            l += 8
+        }
+        while l < limit {
+            if ptr_read_u8(p, a + l) != ptr_read_u8(p, b + l) {
+                break
+            }
+            l += 1
+        }
+    }
+    return l
+}
+
+fn fc9_stream_hash4(v: u32) -> i64
+    effects [no_alloc]
+{
+    return (((v * 0x9e3779b1) >> 18) & FC9_STREAM_HASH_MASK) as i64
+}
+
+pub fn fc9_stream_emit_seq_tail(out: &mut Fc9Buf, lit_len: i64, lit_src: ptr, has_match: bool, off: i64, match_len: i64)
+    effects [alloc]
+{
+    let mut lit_tok: i64 = lit_len
+    if lit_tok > 15 { lit_tok = 15 }
+    let mut match_tok: i64 = 0
+    let mut m_extra: i64 = 0
+    if has_match {
+        let ml4 = match_len - 4
+        if ml4 >= 15 {
+            match_tok = 15
+            m_extra = ml4 - 15
+        } else {
+            match_tok = ml4
+        }
+    }
+    let tok = ((lit_tok << 4) | match_tok) as u8
+    out.push_u8(tok)
+    if lit_tok == 15 {
+        let mut r = lit_len - 15
+        while r >= 255 {
+            out.push_u8(255)
+            r -= 255
+        }
+        out.push_u8(r as u8)
+    }
+    if lit_len > 0 {
+        out.reserve(lit_len)
+        unsafe {
+            fc9_stream_copy32(ptr_add(out.data, out.len), lit_src, lit_len)
+        }
+        out.len += lit_len
+    }
+    if has_match {
+        out.push_u16_le(off as u16)
+        if match_tok == 15 {
+            let mut r = m_extra
+            while r >= 255 {
+                out.push_u8(255)
+                r -= 255
+            }
+            out.push_u8(r as u8)
+        }
+    }
+}
+
+pub fn fc9_stream_compress(inp: ptr, len: i64, out: &mut Fc9Buf)
+    effects [alloc]
+{
+    out.clear()
+    if len <= 0 { return }
+    if len < 16 {
+        fc9_stream_emit_seq_tail(out, len, inp, false, 0, 0)
+        return
+    }
+    out.reserve(len + (len >> 7) + 64)
+    let htab = alloc_bytes(FC9_STREAM_HASH_SIZE * 4) as *mut u32
+    unsafe {
+        // Fill 16K-entry table with 0xFFFFFFFF (64 KB stays in L1/L2 cache!)
+        let mut hi: i64 = 0
+        while hi < FC9_STREAM_HASH_SIZE {
+            fc9_write_u64_le(htab as ptr, hi * 4, 0xffffffffffffffff)
+            hi += 2
+        }
+
+        let mut anchor: i64 = 0
+        let mut pos: i64 = 1
+        let limit = len - 12
+        let mut step_acc: i64 = 64
+
+        while pos <= limit {
+            let v = fc9_read_u32_le(inp, pos)
+            let h = fc9_stream_hash4(v)
+            let cand_u = ptr_read_u32(htab, h)
+            ptr_write_u32(htab, h, pos as u32)
+
+            if cand_u != 0xffffffff {
+                let cand = cand_u as i64
+                let off = pos - cand
+                if off > 0 && off <= FC9_STREAM_MAX_DIST {
+                    if fc9_read_u32_le(inp, cand) == v {
+                        let max_ml = len - pos
+                        let ml = 4 + fc9_stream_match_len_fast(inp, cand + 4, pos + 4, max_ml - 4)
+                        let lit_len = pos - anchor
+                        fc9_stream_emit_seq_tail(out, lit_len, ptr_add(inp, anchor), true, off, ml)
+                        pos += ml
+                        anchor = pos
+                        step_acc = 64
+                        if pos <= limit {
+                            let h_prev = fc9_stream_hash4(fc9_read_u32_le(inp, pos - 2))
+                            ptr_write_u32(htab, h_prev, (pos - 2) as u32)
+                        }
+                        continue
+                    }
+                }
+            }
+
+            // Skip-acceleration on incompressible runs (LZ4-style step growth)
+            let step = step_acc >> 6
+            step_acc += 1
+            pos += step
+        }
+
+        let rem_lit = len - anchor
+        if rem_lit > 0 {
+            fc9_stream_emit_seq_tail(out, rem_lit, ptr_add(inp, anchor), false, 0, 0)
+        }
+        free_bytes(htab as ptr)
+    }
+}
+
+pub fn fc9_stream_decompress(comp: ptr, comp_len: i64, orig_len: i64, out: &mut Fc9Buf) -> bool
+    effects [alloc]
+{
+    out.clear()
+    if orig_len <= 0 { return true }
+    if comp_len <= 0 { return false }
+    out.resize_zero(orig_len)
+
+    let mut ip: i64 = 0
+    let mut op: i64 = 0
+    unsafe {
+        let dst = out.data
+        while ip < comp_len {
+            let tok = ptr_read_u8(comp, ip) as i64
+            ip += 1
+
+            let mut lit_len = (tok >> 4) & 15
+            if lit_len == 15 {
+                loop {
+                    if ip >= comp_len { return false }
+                    let s = ptr_read_u8(comp, ip) as i64
+                    ip += 1
+                    lit_len += s
+                    if s != 255 { break }
+                }
+            }
+            if ip + lit_len > comp_len { return false }
+            if op + lit_len > orig_len { return false }
+            if lit_len > 0 {
+                fc9_stream_copy32(ptr_add(dst, op), ptr_add(comp, ip), lit_len)
+                ip += lit_len
+                op += lit_len
+            }
+
+            if ip >= comp_len {
+                break
+            }
+
+            if ip + 2 > comp_len { return false }
+            let off = fc9_read_u16_le(comp, ip) as i64
+            ip += 2
+            if off <= 0 || off > op { return false }
+
+            let mut ml = (tok & 15) + 4
+            if (tok & 15) == 15 {
+                loop {
+                    if ip >= comp_len { return false }
+                    let s = ptr_read_u8(comp, ip) as i64
+                    ip += 1
+                    ml += s
+                    if s != 255 { break }
+                }
+            }
+            if op + ml > orig_len { return false }
+
+            let src_pos = op - off
+            if off >= 32 && ml <= off {
+                fc9_stream_copy32(ptr_add(dst, op), ptr_add(dst, src_pos), ml)
+            } else if off >= 32 {
+                // Non-overlapping exponential doubling copy (100% exact & AVX2 memcpy speed!)
+                let mut filled = off
+                fc9_stream_copy32(ptr_add(dst, op), ptr_add(dst, src_pos), off)
+                while filled < ml {
+                    let mut take = ml - filled
+                    if take > filled { take = filled }
+                    fc9_stream_copy32(ptr_add(dst, op + filled), ptr_add(dst, op), take)
+                    filled += take
+                }
+            } else if off >= 8 {
+                let mut m: i64 = 0
+                while m + 8 <= ml {
+                    fc9_write_u64_le(dst, op + m, fc9_read_u64_le(dst, src_pos + m))
+                    m += 8
+                }
+                while m < ml {
+                    ptr_write_u8(dst, op + m, ptr_read_u8(dst, src_pos + m))
+                    m += 1
+                }
+            } else if off == 1 {
+                let bv = ptr_read_u8(dst, src_pos) as u64
+                let w = bv * 0x0101010101010101
+                let mut m: i64 = 0
+                while m + 8 <= ml {
+                    fc9_write_u64_le(dst, op + m, w)
+                    m += 8
+                }
+                while m < ml {
+                    ptr_write_u8(dst, op + m, bv as u8)
+                    m += 1
+                }
+            } else {
+                let mut m: i64 = 0
+                while m < ml {
+                    ptr_write_u8(dst, op + m, ptr_read_u8(dst, src_pos + m))
+                    m += 1
+                }
+            }
+            op += ml
+        }
+    }
+    return op == orig_len
+}

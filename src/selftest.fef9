@@ -1,0 +1,521 @@
+// FEFCON9000 - Built-in NIST/RFC Crypto Vector, Transform, Codec & Benchmark Suite
+// Returns structured JSON results; prints human-readable tables when verbose=true
+
+fn fc9_st_record(name: &str, ok: bool, detail: &str, passed: &mut i64, failed: &mut i64, verbose: bool, arr_json: &mut String)
+    effects [alloc, io]
+{
+    if ok { *passed += 1 } else { *failed += 1 }
+    if verbose {
+        if ok { print_str("  [PASS] ") } else { print_str("  [FAIL] ") }
+        print_str_slice(name)
+        if detail.len > 0 {
+            print_str("  (")
+            print_str_slice(detail)
+            print_str(")")
+        }
+        println_str("")
+    }
+    if arr_json.len() > 0 { arr_json.push_byte(44) }
+    arr_json.push_str("{\"name\":\"")
+    arr_json.push_str(fc9_json_escape(name).as_str())
+    arr_json.push_str("\",\"ok\":")
+    arr_json.push_bool(ok)
+    arr_json.push_str(",\"detail\":\"")
+    arr_json.push_str(fc9_json_escape(detail).as_str())
+    arr_json.push_str("\"}")
+}
+
+fn fc9_bufs_equal(a: &Fc9Buf, b: &Fc9Buf) -> bool
+    effects [no_alloc]
+{
+    if a.len != b.len { return false }
+    if a.len == 0 { return true }
+    let mut rc: i32 = 0
+    unsafe { rc = memcmp_bytes(a.data, b.data, a.len) }
+    return rc == 0
+}
+
+fn fc9_gen_test_text(out: &mut Fc9Buf, repeats: i64)
+    effects [alloc]
+{
+    out.clear()
+    let s1 = "{\"role\": \"assistant\", \"content\": \"FEFCON9000 is a fast compression algorithm written in the FEF9 programming language with context mixing and LLM dictionary transforms.\", \"tokens\": 42, \"model\": \"gemini\"}\n"
+    let s2 = "pub fn process_chunk(data: ptr, len: i64) -> i64 effects [alloc] {\n    let mut out = String::from(\"result\")\n    return len + out.len()\n}\n"
+    let s3 = "{\"messages\": [{\"role\": \"system\", \"content\": \"You are a helpful coding assistant.\"}, {\"role\": \"user\", \"content\": \"Explain the compression algorithm performance and memory context.\"}]}\n"
+    for _i in 0..repeats {
+        out.push_str(s1)
+        out.push_str(s2)
+        out.push_str(s3)
+    }
+}
+
+fn fc9_gen_test_fp32(out: &mut Fc9Buf, count: i64)
+    effects [alloc]
+{
+    out.clear()
+    let mut state: u32 = 0x12345678
+    for i in 0..count {
+        state = state * 1664525 + 1013904223
+        // Realistic neural-network weight distribution: sign + tightly clustered exponent (0x3c..0x3e) + mantissa
+        let sign = (state >> 31) & 1
+        let exp = 0x7b + ((state >> 24) & 3)
+        let mant = ((state & 0x007fffff) ^ ((i as u32) * 131)) & 0x007fffff
+        let bits = (sign << 31) | (exp << 23) | mant
+        out.push_u32_le(bits)
+    }
+}
+
+fn fc9_gen_test_fp16(out: &mut Fc9Buf, count: i64)
+    effects [alloc]
+{
+    out.clear()
+    let mut state: u32 = 0x87654321
+    for _i in 0..count {
+        state = state * 1664525 + 1013904223
+        let sign = (state >> 31) & 1
+        let exp = 0x0d + ((state >> 25) & 3)
+        let mant = (state >> 10) & 0x03ff
+        let bits = ((sign << 15) | (exp << 10) | mant) as u16
+        out.push_u16_le(bits)
+    }
+}
+
+fn fc9_gen_test_wav(out: &mut Fc9Buf, frames: i64)
+    effects [alloc]
+{
+    out.clear()
+    let data_bytes = (frames * 4) as u32
+    // Standard 44-byte RIFF/WAVE PCM16 stereo header
+    out.push_str("RIFF")
+    out.push_u32_le(36 + data_bytes)
+    out.push_str("WAVEfmt ")
+    out.push_u32_le(16)
+    out.push_u16_le(1)
+    out.push_u16_le(2)
+    out.push_u32_le(44100)
+    out.push_u32_le(44100 * 4)
+    out.push_u16_le(4)
+    out.push_u16_le(16)
+    out.push_str("data")
+    out.push_u32_le(data_bytes)
+    // Smooth harmonic stereo waveform with slight stereo offset
+    let mut ph1: i32 = 0
+    let mut ph2: i32 = 0
+    for i in 0..frames {
+        ph1 = (ph1 + 317) & 4095
+        ph2 = (ph2 + 635) & 4095
+        let mut t1 = 3072 - ph1
+        if ph1 < 2048 { t1 = ph1 - 1024 }
+        let mut t2 = 3072 - ph2
+        if ph2 < 2048 { t2 = ph2 - 1024 }
+        let l = (t1 * 12 + t2 * 4 + (((i & 15) as i32) - 8) * 3) as i16
+        let r = (l as i32) + (((i & 7) as i32) - 3) * 18
+        out.push_u16_le(l as u16)
+        out.push_u16_le((r & 0xffff) as u16)
+    }
+}
+
+fn fc9_gen_test_video(out: &mut Fc9Buf, w: i64, h: i64, frames: i64)
+    effects [alloc]
+{
+    out.clear()
+    out.push_str("FCVR")
+    out.push_u32_le(w as u32)
+    out.push_u32_le(h as u32)
+    out.push_u32_le(frames as u32)
+    for f in 0..frames {
+        let sx = f * 3
+        for y in 0..h {
+            for x in 0..w {
+                let mut r = ((x * 3 + y * 2) & 255) as i32
+                let mut g = ((x * 3 + y * 2 + 12) & 255) as i32
+                let mut b = ((x * 3 + y * 2 + 24) & 255) as i32
+                // Small moving sprite box across frames (realistic video inter-frame coherence)
+                if x >= 10 + sx && x < 28 + sx && y >= 10 && y < 28 {
+                    r = 220
+                    g = 90
+                    b = 40
+                }
+                out.push_u8(r as u8)
+                out.push_u8(g as u8)
+                out.push_u8(b as u8)
+            }
+        }
+    }
+}
+
+pub fn fc9_run_selftest(verbose: bool) -> String
+    effects [alloc, concurrent, ffi, io, mut_global, time]
+{
+    let t0 = Instant::now()
+    let mut passed: i64 = 0
+    let mut failed: i64 = 0
+    let mut arr = String::with_capacity(1024)
+
+    if verbose {
+        println_str("=== FEFCON9000 Self-Test Suite (100% Pure FEF9) ===")
+        println_str("[1/4] NIST / RFC Cryptographic Hash Vectors:")
+    }
+
+    // 1. Hashes
+    let abc: &str = "abc"
+    let d123: &str = "123456789"
+    let crc = fc9_u32_to_hex(fc9_crc32(d123.ptr, d123.len))
+    fc9_st_record("CRC32 IEEE (123456789)", fc9_str_eq(crc.as_str(), "cbf43926"), crc.as_str(), &mut passed, &mut failed, verbose, &mut arr)
+
+    let s256 = fc9_compute_hash_hex(2, abc.ptr, abc.len)
+    fc9_st_record("SHA-256 (abc)", fc9_str_eq(s256.as_str(), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"), fc9_str_substr(s256.as_str(), 0, 16).as_str(), &mut passed, &mut failed, verbose, &mut arr)
+
+    let s512 = fc9_compute_hash_hex(3, abc.ptr, abc.len)
+    fc9_st_record("SHA-512 (abc)", fc9_str_starts_with(s512.as_str(), "ddaf35a193617abacc417349ae204131"), fc9_str_substr(s512.as_str(), 0, 16).as_str(), &mut passed, &mut failed, verbose, &mut arr)
+
+    let s3 = fc9_compute_hash_hex(4, abc.ptr, abc.len)
+    fc9_st_record("SHA3-256 (abc)", fc9_str_eq(s3.as_str(), "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532"), fc9_str_substr(s3.as_str(), 0, 16).as_str(), &mut passed, &mut failed, verbose, &mut arr)
+
+    let b2 = fc9_compute_hash_hex(5, abc.ptr, abc.len)
+    fc9_st_record("BLAKE2b-256 (abc)", fc9_str_eq(b2.as_str(), "bddd813c634239723171ef3fee98579b94964e3bb1cb3e427262c8c068d52319"), fc9_str_substr(b2.as_str(), 0, 16).as_str(), &mut passed, &mut failed, verbose, &mut arr)
+
+    let b3_empty = fc9_compute_hash_hex(6, abc.ptr, 0)
+    fc9_st_record("BLAKE3 (empty)", fc9_str_eq(b3_empty.as_str(), "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262"), fc9_str_substr(b3_empty.as_str(), 0, 16).as_str(), &mut passed, &mut failed, verbose, &mut arr)
+
+    let b3_abc = fc9_compute_hash_hex(6, abc.ptr, abc.len)
+    fc9_st_record("BLAKE3 (abc)", fc9_str_eq(b3_abc.as_str(), "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85"), fc9_str_substr(b3_abc.as_str(), 0, 16).as_str(), &mut passed, &mut failed, verbose, &mut arr)
+
+    let xxh = fc9_xxh64(abc.ptr, abc.len, 0)
+    fc9_st_record("XXH64 (abc)", xxh == 0x44bc2cf5ad770999, fc9_u64_to_hex(xxh).as_str(), &mut passed, &mut failed, verbose, &mut arr)
+
+    // 2. AES-256 FIPS 197 Appendix C.3 + All AEAD Ciphers + Tamper Rejection
+    if verbose { println_str("[2/4] Block Ciphers, AEAD Constructions & KDFs:") }
+    let mut aes_k: u8[32] = [0; 32]
+    let mut aes_pt: u8[16] = [0; 16]
+    let mut aes_rk: u8[240] = [0; 240]
+    let mut aes_ct: u8[16] = [0; 16]
+    for i in 0..32 { aes_k[i] = i as u8 }
+    for i in 0..16 { aes_pt[i] = (i * 0x11) as u8 }
+    let mut aes_hex = String::new()
+    unsafe {
+        fc9_aes256_expand_key(&mut aes_k[0], &mut aes_rk[0])
+        fc9_aes256_encrypt_block(&mut aes_rk[0], &mut aes_pt[0], &mut aes_ct[0])
+        aes_hex = bytes_to_hex(&mut aes_ct[0], 16)
+    }
+    fc9_st_record("AES-256 FIPS 197 C.3", fc9_str_eq(aes_hex.as_str(), "8ea2b7ca516745bfeafc49904b496089"), aes_hex.as_str(), &mut passed, &mut failed, verbose, &mut arr)
+
+    // RFC 6070 PBKDF2-SHA256 vector (pass="password", salt="salt", c=1, dkLen=32)
+    let pw: &str = "password"
+    let slt: &str = "salt"
+    let mut dk: u8[32] = [0; 32]
+    let mut pbk_hex = String::new()
+    unsafe {
+        fc9_pbkdf2_sha256(pw.ptr, pw.len, slt.ptr, slt.len, 1, &mut dk[0], 32)
+        pbk_hex = bytes_to_hex(&mut dk[0], 32)
+    }
+    fc9_st_record("PBKDF2-HMAC-SHA256 (c=1)", fc9_str_eq(pbk_hex.as_str(), "120fb6cffcf8b32c43e7225256c4f837a86548c92ccc35480805987cb70be17b"), fc9_str_substr(pbk_hex.as_str(), 0, 16).as_str(), &mut passed, &mut failed, verbose, &mut arr)
+
+    // Argon2id-FEF determinism & salt sensitivity
+    let mut s32a: u8[32] = [1; 32]
+    let mut s32b: u8[32] = [2; 32]
+    let mut ak1: u8[64] = [0; 64]
+    let mut ak2: u8[64] = [0; 64]
+    let mut ak3: u8[64] = [0; 64]
+    let mut argon_ok = false
+    unsafe {
+        fc9_argon2id_fef(pw.ptr, pw.len, &mut s32a[0], 64, &mut ak1[0])
+        fc9_argon2id_fef(pw.ptr, pw.len, &mut s32a[0], 64, &mut ak2[0])
+        fc9_argon2id_fef(pw.ptr, pw.len, &mut s32b[0], 64, &mut ak3[0])
+        argon_ok = ct_eq(&mut ak1[0], &mut ak2[0], 64) && !ct_eq(&mut ak1[0], &mut ak3[0], 64)
+    }
+    fc9_st_record("Argon2id-FEF (64KB sponge)", argon_ok, "deterministic + salt-sensitive", &mut passed, &mut failed, verbose, &mut arr)
+
+    // RFC 7748 Section 6.1 X25519 public-key test vector
+    let mut x_sk: u8[32] = [0; 32]
+    let mut x_pk: u8[32] = [0; 32]
+    let x_sk_hex: &str = "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"
+    let mut x_pk_hex = String::new()
+    unsafe {
+        let _ = fc9_hex_to_bytes(x_sk_hex, &mut x_sk[0], 32)
+        fc9_x25519_base(&mut x_sk[0], &mut x_pk[0])
+        x_pk_hex = bytes_to_hex(&mut x_pk[0], 32)
+    }
+    fc9_st_record("X25519 RFC 7748 s6.1", fc9_str_eq(x_pk_hex.as_str(), "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"), fc9_str_substr(x_pk_hex.as_str(), 0, 16).as_str(), &mut passed, &mut failed, verbose, &mut arr)
+
+    // Round-trip + bit-flip tamper rejection for ALL 8 ciphers
+    let sample_msg: &str = "FEFCON9000 AEAD authenticated encryption verification payload 0123456789!"
+    let aad: &str = "FEF9-AAD-HEADER"
+    let mut key64: u8[64] = [0; 64]
+    let mut nonce24: u8[24] = [0; 24]
+    let mut tag32: u8[32] = [0; 32]
+    for i in 0..64 { key64[i] = (i * 7 + 3) as u8 }
+    for i in 0..24 { nonce24[i] = (i * 11 + 5) as u8 }
+    let mut ct_buf = Fc9Buf::new()
+    let mut pt_buf = Fc9Buf::new()
+
+    for cid in 1..9 {
+        let mut ok_rt = false
+        let mut ok_tamper = false
+        unsafe {
+            let s_ok = fc9_aead_seal(cid, &mut key64[0], &mut nonce24[0], aad.ptr, aad.len, sample_msg.ptr, sample_msg.len, &mut ct_buf, &mut tag32[0])
+            let o_ok = fc9_aead_open(cid, &mut key64[0], &mut nonce24[0], aad.ptr, aad.len, ct_buf.data, ct_buf.len, &mut tag32[0], &mut pt_buf)
+            if s_ok && o_ok && pt_buf.len == sample_msg.len && memcmp_bytes(pt_buf.data, sample_msg.ptr, sample_msg.len) == 0 {
+                ok_rt = true
+            }
+            // Flip 1 bit of ciphertext -> MUST fail authentication!
+            if ct_buf.len > 0 {
+                ptr_write_u8(ct_buf.data, 0, ptr_read_u8(ct_buf.data, 0) ^ 1)
+                let bad_ok = fc9_aead_open(cid, &mut key64[0], &mut nonce24[0], aad.ptr, aad.len, ct_buf.data, ct_buf.len, &mut tag32[0], &mut pt_buf)
+                ok_tamper = !bad_ok
+            }
+        }
+        fc9_st_record(fc9_cipher_name(cid), ok_rt && ok_tamper, "AEAD round-trip + tamper reject", &mut passed, &mut failed, verbose, &mut arr)
+    }
+
+    // 3. Domain Transforms
+    if verbose { println_str("[3/4] Reversible Domain Transforms (100% Bit-Exact):") }
+    let mut txt_buf = Fc9Buf::new()
+    let mut fp32_buf = Fc9Buf::new()
+    let mut fp16_buf = Fc9Buf::new()
+    let mut wav_buf = Fc9Buf::new()
+    let mut vid_buf = Fc9Buf::new()
+    fc9_gen_test_text(&mut txt_buf, 20)
+    fc9_gen_test_fp32(&mut fp32_buf, 2048)
+    fc9_gen_test_fp16(&mut fp16_buf, 4096)
+    fc9_gen_test_wav(&mut wav_buf, 2048)
+    fc9_gen_test_video(&mut vid_buf, 48, 32, 4)
+
+    let mut xf_buf = Fc9Buf::new()
+    let mut inv_buf = Fc9Buf::new()
+
+    fc9_xform_apply(1, txt_buf.data, txt_buf.len, &mut xf_buf)
+    let ok_lpt = fc9_xform_invert(1, xf_buf.data, xf_buf.len, &mut inv_buf) && fc9_bufs_equal(&txt_buf, &inv_buf)
+    fc9_st_record("Transform LPT (LLM Text/JSON)", ok_lpt, "bit-exact", &mut passed, &mut failed, verbose, &mut arr)
+
+    fc9_xform_apply(2, fp32_buf.data, fp32_buf.len, &mut xf_buf)
+    let ok_b32 = fc9_xform_invert(2, xf_buf.data, xf_buf.len, &mut inv_buf) && fc9_bufs_equal(&fp32_buf, &inv_buf)
+    fc9_st_record("Transform BEMT32 (FP32 Tensor)", ok_b32, "bit-exact", &mut passed, &mut failed, verbose, &mut arr)
+
+    fc9_xform_apply(3, fp16_buf.data, fp16_buf.len, &mut xf_buf)
+    let ok_b16 = fc9_xform_invert(3, xf_buf.data, xf_buf.len, &mut inv_buf) && fc9_bufs_equal(&fp16_buf, &inv_buf)
+    fc9_st_record("Transform BEMT16 (FP16 Tensor)", ok_b16, "bit-exact", &mut passed, &mut failed, verbose, &mut arr)
+
+    fc9_xform_apply(4, wav_buf.data, wav_buf.len, &mut xf_buf)
+    let ok_aud = fc9_xform_invert(4, xf_buf.data, xf_buf.len, &mut inv_buf) && fc9_bufs_equal(&wav_buf, &inv_buf)
+    fc9_st_record("Transform AUDIO MS+LPC (.fefM)", ok_aud, "bit-exact", &mut passed, &mut failed, verbose, &mut arr)
+
+    fc9_xform_apply(5, vid_buf.data, vid_buf.len, &mut xf_buf)
+    let ok_vid = fc9_xform_invert(5, xf_buf.data, xf_buf.len, &mut inv_buf) && fc9_bufs_equal(&vid_buf, &inv_buf)
+    fc9_st_record("Transform VIDEO Paeth (.fefV)", ok_vid, "bit-exact", &mut passed, &mut failed, verbose, &mut arr)
+
+    fc9_xform_apply(6, txt_buf.data, txt_buf.len, &mut xf_buf)
+    let ok_bcj = fc9_xform_invert(6, xf_buf.data, xf_buf.len, &mut inv_buf) && fc9_bufs_equal(&txt_buf, &inv_buf)
+    fc9_st_record("Transform BCJ (x86 E8/E9)", ok_bcj, "bit-exact", &mut passed, &mut failed, verbose, &mut arr)
+
+    // 4. Compression Codecs
+    if verbose { println_str("[4/4] Lossless Compression Engines (Round-Trip Verification):") }
+    let mut cbuf = Fc9Buf::new()
+    let mut dbuf = Fc9Buf::new()
+
+    for codec_id in 0..5 {
+        let used = fc9_compress_block(txt_buf.data, txt_buf.len, codec_id, -1, 7, ".jsonl", 65, &mut cbuf)
+        let ok = fc9_decompress_block(cbuf.data, cbuf.len, txt_buf.len, used % 16, used / 16, &mut dbuf) && fc9_bufs_equal(&txt_buf, &dbuf)
+        let mut det = fc9_format_f64_2dp(((cbuf.len as f64) * 100.0) / (txt_buf.len as f64))
+        det.push_str("% of orig")
+        fc9_st_record(fc9_codec_name(codec_id), ok, det.as_str(), &mut passed, &mut failed, verbose, &mut arr)
+    }
+
+    let used_m = fc9_compress_block(wav_buf.data, wav_buf.len, 5, 4, 6, ".wav", 77, &mut cbuf)
+    let ok_m = fc9_decompress_block(cbuf.data, cbuf.len, wav_buf.len, used_m % 16, used_m / 16, &mut dbuf) && fc9_bufs_equal(&wav_buf, &dbuf)
+    let mut det_m = fc9_format_f64_2dp(((cbuf.len as f64) * 100.0) / (wav_buf.len as f64))
+    det_m.push_str("% of orig")
+    fc9_st_record("fef-media (.fefM WAV)", ok_m, det_m.as_str(), &mut passed, &mut failed, verbose, &mut arr)
+
+    let used_v = fc9_compress_block(vid_buf.data, vid_buf.len, 5, 5, 6, ".fcvr", 86, &mut cbuf)
+    let ok_v = fc9_decompress_block(cbuf.data, cbuf.len, vid_buf.len, used_v % 16, used_v / 16, &mut dbuf) && fc9_bufs_equal(&vid_buf, &dbuf)
+    let mut det_v = fc9_format_f64_2dp(((cbuf.len as f64) * 100.0) / (vid_buf.len as f64))
+    det_v.push_str("% of orig")
+    fc9_st_record("fef-media (.fefV Video)", ok_v, det_v.as_str(), &mut passed, &mut failed, verbose, &mut arr)
+
+    let used_t = fc9_compress_block(fp32_buf.data, fp32_buf.len, 4, 2, 7, ".f32", 65, &mut cbuf)
+    let ok_t = fc9_decompress_block(cbuf.data, cbuf.len, fp32_buf.len, used_t % 16, used_t / 16, &mut dbuf) && fc9_bufs_equal(&fp32_buf, &dbuf)
+    let mut det_t = fc9_format_f64_2dp(((cbuf.len as f64) * 100.0) / (fp32_buf.len as f64))
+    det_t.push_str("% of orig")
+    fc9_st_record("fef-ai (.fefAI FP32 Tensor)", ok_t, det_t.as_str(), &mut passed, &mut failed, verbose, &mut arr)
+
+    // 5. v3.0 Engine & AI-for-AI Innovations
+    let used_s = fc9_compress_block(txt_buf.data, txt_buf.len, 7, 0, 1, ".jsonl", 65, &mut cbuf)
+    let ok_s = fc9_decompress_block(cbuf.data, cbuf.len, txt_buf.len, used_s % 16, used_s / 16, &mut dbuf) && fc9_bufs_equal(&txt_buf, &dbuf)
+    let mut det_s = fc9_format_f64_2dp(((cbuf.len as f64) * 100.0) / (txt_buf.len as f64))
+    det_s.push_str("% of orig")
+    fc9_st_record("fef-stream (AVX2/SIMD LZ4)", ok_s, det_s.as_str(), &mut passed, &mut failed, verbose, &mut arr)
+
+    // Q8_0 synthetic block (34 bytes * 64 blocks)
+    let mut q8_buf = Fc9Buf::new()
+    for b in 0..64 {
+        q8_buf.push_u16_le(0x3400 + ((b & 3) as u16))
+        for k in 0..32 { q8_buf.push_u8(((b * 7 + k * 3) & 255) as u8) }
+    }
+    fc9_xform_apply(9, q8_buf.data, q8_buf.len, &mut xf_buf)
+    let ok_q8 = fc9_xform_invert(9, xf_buf.data, xf_buf.len, &mut inv_buf) && fc9_bufs_equal(&q8_buf, &inv_buf)
+    fc9_st_record("Transform ai-quant (Q8_0)", ok_q8, "bit-exact", &mut passed, &mut failed, verbose, &mut arr)
+
+    // Q4_0 synthetic block (18 bytes * 64 blocks)
+    let mut q4_buf = Fc9Buf::new()
+    for b in 0..64 {
+        q4_buf.push_u16_le(0x3800 + ((b & 1) as u16))
+        for k in 0..16 { q4_buf.push_u8(((b * 5 + k * 11) & 255) as u8) }
+    }
+    fc9_xform_apply(9, q4_buf.data, q4_buf.len, &mut xf_buf)
+    let ok_q4 = fc9_xform_invert(9, xf_buf.data, xf_buf.len, &mut inv_buf) && fc9_bufs_equal(&q4_buf, &inv_buf)
+    fc9_st_record("Transform ai-quant (Q4_0)", ok_q4, "bit-exact", &mut passed, &mut failed, verbose, &mut arr)
+
+    // 128-bit Bloom filter zero-false-negative check
+    let mut blm: u8[16] = [0; 16]
+    let mut ok_blm = false
+    unsafe {
+        fc9_bloom128_build(txt_buf.data, txt_buf.len, &mut blm[0])
+        ok_blm = fc9_bloom128_may_contain(&mut blm[0], "FEFCON9000") && fc9_bloom128_may_contain(&mut blm[0], "compression")
+    }
+    fc9_st_record("Bloom-128 RAG Filter", ok_blm, "zero false negatives", &mut passed, &mut failed, verbose, &mut arr)
+
+    // GF(256) field inverse & Reed-Solomon arithmetic check
+    let ginv_ok = fc9_rs_gf256_mul(0x53, fc9_gf256_inv(0x53)) == 1 && fc9_rs_gf256_mul(0xab, fc9_gf256_inv(0xab)) == 1
+    fc9_st_record("GF(256) Cauchy RS Algebra", ginv_ok, "a * inv(a) = 1 mod 0x11D", &mut passed, &mut failed, verbose, &mut arr)
+
+    let elapsed = t0.elapsed_ms()
+    if verbose {
+        print_str("Result: ")
+        fc9_print_i64_inline(passed)
+        print_str(" passed, ")
+        fc9_print_i64_inline(failed)
+        print_str(" failed in ")
+        fc9_print_i64_inline(elapsed)
+        println_str(" ms")
+    }
+    let mut res = String::with_capacity(512)
+    res.push_str("{\"ok\":")
+    res.push_bool(failed == 0)
+    res.push_str(",\"passed\":")
+    res.push_i64(passed)
+    res.push_str(",\"failed\":")
+    res.push_i64(failed)
+    res.push_str(",\"elapsed_ms\":")
+    res.push_i64(elapsed)
+    res.push_str(",\"tests\":[")
+    res.push_str(arr.as_str())
+    res.push_str("]}")
+    return res
+}
+
+// ============================================================================
+// Built-in Cross-Domain Benchmark Runner (returns JSON for GUI & prints for CLI)
+// ============================================================================
+fn fc9_bench_one(label: &str, data: &Fc9Buf, codec_id: i32, xform_id: i32, level: i32, ext: &str, ctype: u8, arr_json: &mut String, verbose: bool)
+    effects [alloc, concurrent, ffi, io, mut_global, time]
+{
+    let mut cbuf = Fc9Buf::new()
+    let mut dbuf = Fc9Buf::new()
+    let t0 = Instant::now()
+    let used = fc9_compress_block(data.data, data.len, codec_id, xform_id, level, ext, ctype, &mut cbuf)
+    let enc_ms = t0.elapsed_ms()
+    let t1 = Instant::now()
+    let ok = fc9_decompress_block(cbuf.data, cbuf.len, data.len, used % 16, used / 16, &mut dbuf) && fc9_bufs_equal(data, &dbuf)
+    let dec_ms = t1.elapsed_ms()
+
+    let ratio = ((cbuf.len as f64) * 100.0) / (data.len as f64)
+    let mut enc_s: f64 = 0.0005
+    if enc_ms > 0 { enc_s = (enc_ms as f64) / 1000.0 }
+    let mut dec_s: f64 = 0.0005
+    if dec_ms > 0 { dec_s = (dec_ms as f64) / 1000.0 }
+    let enc_mbs = ((data.len as f64) / 1048576.0) / enc_s
+    let dec_mbs = ((data.len as f64) / 1048576.0) / dec_s
+
+    if verbose {
+        print_str("  ")
+        print_str_slice(label)
+        print_str(" | ")
+        print_str_slice(fc9_codec_name(used % 16))
+        print_str("+")
+        print_str_slice(fc9_xform_name(used / 16))
+        print_str(" | ")
+        fc9_print_i64_inline(data.len)
+        print_str(" -> ")
+        fc9_print_i64_inline(cbuf.len)
+        print_str(" B (")
+        print_str_slice(fc9_format_f64_2dp(ratio).as_str())
+        print_str("%, enc ")
+        fc9_print_i64_inline(enc_ms)
+        print_str("ms, dec ")
+        fc9_print_i64_inline(dec_ms)
+        print_str("ms) ")
+        if ok { println_str("OK") } else { println_str("FAIL") }
+    }
+    if arr_json.len() > 0 { arr_json.push_byte(44) }
+    arr_json.push_str("{\"workload\":\"")
+    arr_json.push_str(fc9_json_escape(label).as_str())
+    arr_json.push_str("\",\"codec\":\"")
+    arr_json.push_str(fc9_codec_name(used % 16))
+    arr_json.push_str("\",\"xform\":\"")
+    arr_json.push_str(fc9_xform_name(used / 16))
+    arr_json.push_str("\",\"orig\":")
+    arr_json.push_i64(data.len)
+    arr_json.push_str(",\"comp\":")
+    arr_json.push_i64(cbuf.len)
+    arr_json.push_str(",\"ratio_pct\":")
+    arr_json.push_str(fc9_format_f64_2dp(ratio).as_str())
+    arr_json.push_str(",\"enc_ms\":")
+    arr_json.push_i64(enc_ms)
+    arr_json.push_str(",\"dec_ms\":")
+    arr_json.push_i64(dec_ms)
+    arr_json.push_str(",\"enc_mbs\":")
+    arr_json.push_str(fc9_format_f64_2dp(enc_mbs).as_str())
+    arr_json.push_str(",\"dec_mbs\":")
+    arr_json.push_str(fc9_format_f64_2dp(dec_mbs).as_str())
+    arr_json.push_str(",\"verified\":")
+    arr_json.push_bool(ok)
+    arr_json.push_byte(125)
+}
+
+pub fn fc9_run_benchmark(verbose: bool) -> String
+    effects [alloc, concurrent, ffi, io, mut_global, time]
+{
+    let mut txt = Fc9Buf::new()
+    let mut fp32 = Fc9Buf::new()
+    let mut fp16 = Fc9Buf::new()
+    let mut wav = Fc9Buf::new()
+    let mut vid = Fc9Buf::new()
+    fc9_gen_test_text(&mut txt, 120)
+    fc9_gen_test_fp32(&mut fp32, 16384)
+    fc9_gen_test_fp16(&mut fp16, 32768)
+    fc9_gen_test_wav(&mut wav, 16384)
+    fc9_gen_test_video(&mut vid, 64, 48, 8)
+
+    if verbose {
+        println_str("=== FEFCON9000 Native LLVM-O3 Benchmark ===")
+    }
+    let mut arr = String::with_capacity(1024)
+    fc9_bench_one("LLM JSONL+Code", &txt, 1, 0, 5, ".jsonl", 65, &mut arr, verbose)
+    fc9_bench_one("LLM JSONL+Code", &txt, 2, 0, 6, ".jsonl", 65, &mut arr, verbose)
+    fc9_bench_one("LLM JSONL+Code", &txt, 4, 1, 8, ".jsonl", 65, &mut arr, verbose)
+    fc9_bench_one("FP32 Tensor", &fp32, 1, 0, 5, ".f32", 65, &mut arr, verbose)
+    fc9_bench_one("FP32 Tensor", &fp32, 4, 2, 7, ".f32", 65, &mut arr, verbose)
+    fc9_bench_one("FP16 Tensor", &fp16, 4, 3, 7, ".f16", 65, &mut arr, verbose)
+    fc9_bench_one("WAV Audio 16b", &wav, 1, 0, 5, ".wav", 77, &mut arr, verbose)
+    fc9_bench_one("WAV Audio 16b", &wav, 5, 4, 6, ".wav", 77, &mut arr, verbose)
+    fc9_bench_one("RGB24 Video 8f", &vid, 1, 0, 5, ".fcvr", 86, &mut arr, verbose)
+    fc9_bench_one("RGB24 Video 8f", &vid, 5, 5, 6, ".fcvr", 86, &mut arr, verbose)
+
+    // In-memory 8 MiB pure-codec speed benchmark for apples-to-apples comparison
+    let mut spd8 = Fc9Buf::with_capacity(8388608)
+    while spd8.len + txt.len <= 8388608 {
+        spd8.push_bytes(txt.data, txt.len)
+    }
+    if spd8.len < 8388608 {
+        spd8.push_bytes(txt.data, 8388608 - spd8.len)
+    }
+    fc9_bench_one("8M Stream (Mem)", &spd8, 7, 0, 1, ".jsonl", 65, &mut arr, verbose)
+    fc9_bench_one("8M Fast (Mem)", &spd8, 1, 0, 1, ".jsonl", 65, &mut arr, verbose)
+
+    let mut res = String::with_capacity(1024)
+    res.push_str("{\"ok\":true,\"results\":[")
+    res.push_str(arr.as_str())
+    res.push_str("]}")
+    return res
+}

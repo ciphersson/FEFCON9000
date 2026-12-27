@@ -1,0 +1,2593 @@
+{
+  "tools": {
+    "zstd": true,
+    "lz4": true,
+    "sevenzip": true
+  },
+  "calgary": {
+    "total_bytes": 3251493,
+    "file_count": 18,
+    "aggregate": {
+      "zlib-1": {
+        "bytes": 1238891,
+        "enc_ms": 51.5484000206925,
+        "dec_ms": 13.284900109283626
+      },
+      "zlib-9": {
+        "bytes": 1059661,
+        "enc_ms": 400.39210009854287,
+        "dec_ms": 14.704999921377748
+      },
+      "bz2-9": {
+        "bytes": 866501,
+        "enc_ms": 224.04370008734986,
+        "dec_ms": 98.59209996648133
+      },
+      "lzma-6": {
+        "bytes": 885716,
+        "enc_ms": 1168.1381998350844,
+        "dec_ms": 58.45270003192127
+      },
+      "zstd-1": {
+        "bytes": 1164126,
+        "enc_ms": 13.884900021366775,
+        "dec_ms": 5.250399932265282
+      },
+      "zstd-3": {
+        "bytes": 1059839,
+        "enc_ms": 21.042699925601482,
+        "dec_ms": 5.227300047408789
+      },
+      "zstd-19": {
+        "bytes": 921001,
+        "enc_ms": 1138.3072999306023,
+        "dec_ms": 7.610600092448294
+      },
+      "lz4": {
+        "bytes": 1690723,
+        "enc_ms": 9.376499918289483,
+        "dec_ms": 4.419599834363908
+      },
+      "7z-lzma2 (-mx=9)": {
+        "bytes": 886959,
+        "enc_ms": 975.3091998863965,
+        "dec_ms": 367.79399996157736
+      },
+      "FEF-STREAM (6T)": {
+        "bytes": 1656199,
+        "enc_ms": 69.0,
+        "dec_ms": 46.0
+      },
+      "FEF-HYPER 256K (6T)": {
+        "bytes": 996278,
+        "enc_ms": 467.0,
+        "dec_ms": 86.0
+      },
+      "FEFCON9000 -mx=8 (6T)": {
+        "bytes": 872203,
+        "enc_ms": 4007.0,
+        "dec_ms": 1627.0
+      }
+    },
+    "solid": {
+      "7z-lzma2 solid (-mx=9)": {
+        "bytes": 853124,
+        "ratio_pct": 26.24,
+        "enc_ms": 470.6,
+        "dec_ms": 62.5
+      },
+      "FEFCON9000 solid -mx=8 (6T)": {
+        "bytes": 885239,
+        "ratio_pct": 27.23,
+        "enc_ms": 2341.6,
+        "dec_ms": 748.3,
+        "pipeline": "fef-ai+none"
+      }
+    },
+    "per_file": {
+      "bib": {
+        "orig_bytes": 111261,
+        "zlib-1": {
+          "bytes": 43882,
+          "ratio_pct": 39.44,
+          "enc_ms": 1.68,
+          "dec_ms": 0.49
+        },
+        "zlib-9": {
+          "bytes": 35071,
+          "ratio_pct": 31.52,
+          "enc_ms": 6.08,
+          "dec_ms": 0.44
+        },
+        "bz2-9": {
+          "bytes": 27467,
+          "ratio_pct": 24.69,
+          "enc_ms": 7.15,
+          "dec_ms": 2.81
+        },
+        "lzma-6": {
+          "bytes": 30588,
+          "ratio_pct": 27.49,
+          "enc_ms": 27.97,
+          "dec_ms": 1.98
+        },
+        "zstd-1": {
+          "bytes": 40381,
+          "ratio_pct": 36.29,
+          "enc_ms": 0.59,
+          "dec_ms": 0.23
+        },
+        "zstd-3": {
+          "bytes": 37034,
+          "ratio_pct": 33.29,
+          "enc_ms": 0.71,
+          "dec_ms": 0.18
+        },
+        "zstd-19": {
+          "bytes": 31936,
+          "ratio_pct": 28.7,
+          "enc_ms": 38.77,
+          "dec_ms": 0.16
+        },
+        "lz4": {
+          "bytes": 56719,
+          "ratio_pct": 50.98,
+          "enc_ms": 0.33,
+          "dec_ms": 0.1
+        },
+        "7z-lzma2 (-mx=9)": {
+          "bytes": 30631,
+          "ratio_pct": 27.53,
+          "enc_ms": 47.94,
+          "dec_ms": 16.56
+        },
+        "FEF-STREAM (6T)": {
+          "bytes": 55756,
+          "ratio_pct": 50.11,
+          "enc_ms": 3.0,
+          "dec_ms": 1.0,
+          "pipeline": "fef-stream+none"
+        },
+        "FEF-HYPER 256K (6T)": {
+          "bytes": 33369,
+          "ratio_pct": 29.99,
+          "enc_ms": 27.0,
+          "dec_ms": 4.0,
+          "pipeline": "fef-hyper+lpt"
+        },
+        "FEFCON9000 -mx=8 (6T)": {
+          "bytes": 26651,
+          "ratio_pct": 23.95,
+          "enc_ms": 239.0,
+          "dec_ms": 98.0,
+          "pipeline": "fef-ai+none"
+        }
+      },
+      "book1": {
+        "orig_bytes": 768771,
+        "zlib-1": {
+          "bytes": 365256,
+          "ratio_pct": 47.51,
+          "enc_ms": 13.75,
+          "dec_ms": 3.21
+        },
+        "zlib-9": {
+          "bytes": 312486,
+          "ratio_pct": 40.65,
+          "enc_ms": 63.62,
+          "dec_ms": 3.29
+        },
+        "bz2-9": {
+          "bytes": 232598,
+          "ratio_pct": 30.26,
+          "enc_ms": 56.21,
+          "dec_ms": 26.7
+        },
+        "lzma-6": {
+          "bytes": 261116,
+          "ratio_pct": 33.97,
+          "enc_ms": 263.51,
+          "dec_ms": 13.57
+        },
+        "zstd-1": {
+          "bytes": 349758,
+          "ratio_pct": 45.5,
+          "enc_ms": 3.66,
+          "dec_ms": 1.15
+        },
+        "zstd-3": {
+          "bytes": 305288,
+          "ratio_pct": 39.71,
+          "enc_ms": 6.1,
+          "dec_ms": 1.44
+        },
+        "zstd-19": {
+          "bytes": 264765,
+          "ratio_pct": 34.44,
+          "enc_ms": 225.95,
+          "dec_ms": 1.44
+        },
+        "lz4": {
+          "bytes": 522924,
+          "ratio_pct": 68.02,
+          "enc_ms": 2.47,
+          "dec_ms": 0.74
+        },
+        "7z-lzma2 (-mx=9)": {
+          "bytes": 261220,
+          "ratio_pct": 33.98,
+          "enc_ms": 128.01,
+          "dec_ms": 22.58
+        },
+        "FEF-STREAM (6T)": {
+          "bytes": 498975,
+          "ratio_pct": 64.91,
+          "enc_ms": 12.0,
+          "dec_ms": 7.0,
+          "pipeline": "fef-stream+none"
+        },
+        "FEF-HYPER 256K (6T)": {
+          "bytes": 298230,
+          "ratio_pct": 38.79,
+          "enc_ms": 92.0,
+          "dec_ms": 14.0,
+          "pipeline": "fef-hyper+lpt"
+        },
+        "FEFCON9000 -mx=8 (6T)": {
+          "bytes": 248943,
+          "ratio_pct": 32.38,
+          "enc_ms": 746.0,
+          "dec_ms": 308.0,
+          "pipeline": "fef-ai+none"
+        }
+      },
+      "book2": {
+        "orig_bytes": 610856,
+        "zlib-1": {
+          "bytes": 248917,
+          "ratio_pct": 40.75,
+          "enc_ms": 9.57,
+          "dec_ms": 2.48
+        },
+        "zlib-9": {
+          "bytes": 206135,
+          "ratio_pct": 33.75,
+          "enc_ms": 36.94,
+          "dec_ms": 2.49
+        },
+        "bz2-9": {
+          "bytes": 157443,
+          "ratio_pct": 25.77,
+          "enc_ms": 42.48,
+          "dec_ms": 18.76
+        },
+        "lzma-6": {
+          "bytes": 169824,
+          "ratio_pct": 27.8,
+          "enc_ms": 180.81,
+          "dec_ms": 9.69
+        },
+        "zstd-1": {
+          "bytes": 228144,
+          "ratio_pct": 37.35,
+          "enc_ms": 2.69,
+          "dec_ms": 0.91
+        },
+        "zstd-3": {
+          "bytes": 203784,
+          "ratio_pct": 33.36,
+          "enc_ms": 4.02,
+          "dec_ms": 1.03
+        },
+        "zstd-19": {
+          "bytes": 173849,
+          "ratio_pct": 28.46,
+          "enc_ms": 167.62,
+          "dec_ms": 1.02
+        },
+        "lz4": {
+          "bytes": 333612,
+          "ratio_pct": 54.61,
+          "enc_ms": 1.84,
+          "dec_ms": 0.59
+        },
+        "7z-lzma2 (-mx=9)": {
+          "bytes": 169850,
+          "ratio_pct": 27.81,
+          "enc_ms": 93.49,
+          "dec_ms": 20.14
+        },
+        "FEF-STREAM (6T)": {
+          "bytes": 333993,
+          "ratio_pct": 54.68,
+          "enc_ms": 9.0,
+          "dec_ms": 6.0,
+          "pipeline": "fef-stream+none"
+        },
+        "FEF-HYPER 256K (6T)": {
+          "bytes": 196052,
+          "ratio_pct": 32.09,
+          "enc_ms": 82.0,
+          "dec_ms": 12.0,
+          "pipeline": "fef-hyper+lpt"
+        },
+        "FEFCON9000 -mx=8 (6T)": {
+          "bytes": 166778,
+          "ratio_pct": 27.3,
+          "enc_ms": 644.0,
+          "dec_ms": 274.0,
+          "pipeline": "fef-ai+none"
+        }
+      },
+      "geo": {
+        "orig_bytes": 102400,
+        "zlib-1": {
+          "bytes": 69866,
+          "ratio_pct": 68.23,
+          "enc_ms": 2.6,
+          "dec_ms": 0.65
+        },
+        "zlib-9": {
+          "bytes": 68361,
+          "ratio_pct": 66.76,
+          "enc_ms": 17.3,
+          "dec_ms": 0.53
+        },
+        "bz2-9": {
+          "bytes": 56921,
+          "ratio_pct": 55.59,
+          "enc_ms": 7.16,
+          "dec_ms": 3.51
+        },
+        "lzma-6": {
+          "bytes": 53364,
+          "ratio_pct": 52.11,
+          "enc_ms": 23.06,
+          "dec_ms": 3.72
+        },
+        "zstd-1": {
+          "bytes": 70730,
+          "ratio_pct": 69.07,
+          "enc_ms": 0.41,
+          "dec_ms": 0.2
+        },
+        "zstd-3": {
+          "bytes": 69219,
+          "ratio_pct": 67.6,
+          "enc_ms": 0.85,
+          "dec_ms": 0.17
+        },
+        "zstd-19": {
+          "bytes": 63051,
+          "ratio_pct": 61.57,
+          "enc_ms": 21.51,
+          "dec_ms": 0.33
+        },
+        "lz4": {
+          "bytes": 98365,
+          "ratio_pct": 96.06,
+          "enc_ms": 0.13,
+          "dec_ms": 0.11
+        },
+        "7z-lzma2 (-mx=9)": {
+          "bytes": 53458,
+          "ratio_pct": 52.21,
+          "enc_ms": 43.07,
+          "dec_ms": 16.73
+        },
+        "FEF-STREAM (6T)": {
+          "bytes": 94017,
+          "ratio_pct": 91.81,
+          "enc_ms": 3.0,
+          "dec_ms": 1.0,
+          "pipeline": "fef-stream+none"
+        },
+        "FEF-HYPER 256K (6T)": {
+          "bytes": 55754,
+          "ratio_pct": 54.45,
+          "enc_ms": 10.0,
+          "dec_ms": 5.0,
+          "pipeline": "fef-hyper+bemt32"
+        },
+        "FEFCON9000 -mx=8 (6T)": {
+          "bytes": 51026,
+          "ratio_pct": 49.83,
+          "enc_ms": 100.0,
+          "dec_ms": 77.0,
+          "pipeline": "fef-ai+bemt32"
+        }
+      },
+      "news": {
+        "orig_bytes": 377109,
+        "zlib-1": {
+          "bytes": 164288,
+          "ratio_pct": 43.57,
+          "enc_ms": 6.38,
+          "dec_ms": 1.66
+        },
+        "zlib-9": {
+          "bytes": 144480,
+          "ratio_pct": 38.31,
+          "enc_ms": 17.82,
+          "dec_ms": 1.62
+        },
+        "bz2-9": {
+          "bytes": 118600,
+          "ratio_pct": 31.45,
+          "enc_ms": 25.47,
+          "dec_ms": 11.81
+        },
+        "lzma-6": {
+          "bytes": 118900,
+          "ratio_pct": 31.53,
+          "enc_ms": 89.23,
+          "dec_ms": 7.19
+        },
+        "zstd-1": {
+          "bytes": 155776,
+          "ratio_pct": 41.31,
+          "enc_ms": 1.68,
+          "dec_ms": 0.5
+        },
+        "zstd-3": {
+          "bytes": 137881,
+          "ratio_pct": 36.56,
+          "enc_ms": 2.48,
+          "dec_ms": 0.62
+        },
+        "zstd-19": {
+          "bytes": 122700,
+          "ratio_pct": 32.54,
+          "enc_ms": 88.84,
+          "dec_ms": 0.66
+        },
+        "lz4": {
+          "bytes": 222853,
+          "ratio_pct": 59.1,
+          "enc_ms": 1.0,
+          "dec_ms": 0.4
+        },
+        "7z-lzma2 (-mx=9)": {
+          "bytes": 119010,
+          "ratio_pct": 31.56,
+          "enc_ms": 58.92,
+          "dec_ms": 18.73
+        },
+        "FEF-STREAM (6T)": {
+          "bytes": 210130,
+          "ratio_pct": 55.72,
+          "enc_ms": 7.0,
+          "dec_ms": 4.0,
+          "pipeline": "fef-stream+none"
+        },
+        "FEF-HYPER 256K (6T)": {
+          "bytes": 132174,
+          "ratio_pct": 35.05,
+          "enc_ms": 72.0,
+          "dec_ms": 11.0,
+          "pipeline": "fef-hyper+lpt"
+        },
+        "FEFCON9000 -mx=8 (6T)": {
+          "bytes": 118963,
+          "ratio_pct": 31.55,
+          "enc_ms": 626.0,
+          "dec_ms": 246.0,
+          "pipeline": "fef-ai+none"
+        }
+      },
+      "obj1": {
+        "orig_bytes": 21504,
+        "zlib-1": {
+          "bytes": 10690,
+          "ratio_pct": 49.71,
+          "enc_ms": 0.44,
+          "dec_ms": 0.12
+        },
+        "zlib-9": {
+          "bytes": 10317,
+          "ratio_pct": 47.98,
+          "enc_ms": 1.06,
+          "dec_ms": 0.11
+        },
+        "bz2-9": {
+          "bytes": 10787,
+          "ratio_pct": 50.16,
+          "enc_ms": 2.38,
+          "dec_ms": 0.73
+        },
+        "lzma-6": {
+          "bytes": 9428,
+          "ratio_pct": 43.84,
+          "enc_ms": 6.89,
+          "dec_ms": 0.63
+        },
+        "zstd-1": {
+          "bytes": 11145,
+          "ratio_pct": 51.83,
+          "enc_ms": 0.09,
+          "dec_ms": 0.04
+        },
+        "zstd-3": {
+          "bytes": 10772,
+          "ratio_pct": 50.09,
+          "enc_ms": 0.22,
+          "dec_ms": 0.03
+        },
+        "zstd-19": {
+          "bytes": 9829,
+          "ratio_pct": 45.71,
+          "enc_ms": 3.68,
+          "dec_ms": 0.05
+        },
+        "lz4": {
+          "bytes": 12948,
+          "ratio_pct": 60.21,
+          "enc_ms": 0.07,
+          "dec_ms": 0.02
+        },
+        "7z-lzma2 (-mx=9)": {
+          "bytes": 9465,
+          "ratio_pct": 44.02,
+          "enc_ms": 17.82,
+          "dec_ms": 14.55
+        },
+        "FEF-STREAM (6T)": {
+          "bytes": 13232,
+          "ratio_pct": 61.53,
+          "enc_ms": 1.0,
+          "dec_ms": 1.0,
+          "pipeline": "fef-stream+none"
+        },
+        "FEF-HYPER 256K (6T)": {
+          "bytes": 9931,
+          "ratio_pct": 46.18,
+          "enc_ms": 3.0,
+          "dec_ms": 1.0,
+          "pipeline": "fef-hyper+none"
+        },
+        "FEFCON9000 -mx=8 (6T)": {
+          "bytes": 9928,
+          "ratio_pct": 46.17,
+          "enc_ms": 3.0,
+          "dec_ms": 1.0,
+          "pipeline": "fef-hyper+none"
+        }
+      },
+      "obj2": {
+        "orig_bytes": 246814,
+        "zlib-1": {
+          "bytes": 93469,
+          "ratio_pct": 37.87,
+          "enc_ms": 4.09,
+          "dec_ms": 1.08
+        },
+        "zlib-9": {
+          "bytes": 81015,
+          "ratio_pct": 32.82,
+          "enc_ms": 20.5,
+          "dec_ms": 0.86
+        },
+        "bz2-9": {
+          "bytes": 76441,
+          "ratio_pct": 30.97,
+          "enc_ms": 15.17,
+          "dec_ms": 6.81
+        },
+        "lzma-6": {
+          "bytes": 61504,
+          "ratio_pct": 24.92,
+          "enc_ms": 54.03,
+          "dec_ms": 4.32
+        },
+        "zstd-1": {
+          "bytes": 88990,
+          "ratio_pct": 36.06,
+          "enc_ms": 0.96,
+          "dec_ms": 0.4
+        },
+        "zstd-3": {
+          "bytes": 83319,
+          "ratio_pct": 33.76,
+          "enc_ms": 1.37,
+          "dec_ms": 0.34
+        },
+        "zstd-19": {
+          "bytes": 70224,
+          "ratio_pct": 28.45,
+          "enc_ms": 60.32,
+          "dec_ms": 0.4
+        },
+        "lz4": {
+          "bytes": 117810,
+          "ratio_pct": 47.73,
+          "enc_ms": 0.52,
+          "dec_ms": 0.2
+        },
+        "7z-lzma2 (-mx=9)": {
+          "bytes": 61511,
+          "ratio_pct": 24.92,
+          "enc_ms": 46.11,
+          "dec_ms": 16.95
+        },
+        "FEF-STREAM (6T)": {
+          "bytes": 119730,
+          "ratio_pct": 48.51,
+          "enc_ms": 5.0,
+          "dec_ms": 3.0,
+          "pipeline": "fef-stream+none"
+        },
+        "FEF-HYPER 256K (6T)": {
+          "bytes": 70193,
+          "ratio_pct": 28.44,
+          "enc_ms": 26.0,
+          "dec_ms": 8.0,
+          "pipeline": "fef-hyper+lpt"
+        },
+        "FEFCON9000 -mx=8 (6T)": {
+          "bytes": 69138,
+          "ratio_pct": 28.01,
+          "enc_ms": 422.0,
+          "dec_ms": 8.0,
+          "pipeline": "fef-hyper+none"
+        }
+      },
+      "paper1": {
+        "orig_bytes": 53161,
+        "zlib-1": {
+          "bytes": 21593,
+          "ratio_pct": 40.62,
+          "enc_ms": 0.74,
+          "dec_ms": 0.21
+        },
+        "zlib-9": {
+          "bytes": 18524,
+          "ratio_pct": 34.85,
+          "enc_ms": 2.3,
+          "dec_ms": 0.2
+        },
+        "bz2-9": {
+          "bytes": 16558,
+          "ratio_pct": 31.15,
+          "enc_ms": 3.66,
+          "dec_ms": 1.33
+        },
+        "lzma-6": {
+          "bytes": 17280,
+          "ratio_pct": 32.51,
+          "enc_ms": 15.8,
+          "dec_ms": 1.34
+        },
+        "zstd-1": {
+          "bytes": 20696,
+          "ratio_pct": 38.93,
+          "enc_ms": 0.25,
+          "dec_ms": 0.09
+        },
+        "zstd-3": {
+          "bytes": 19498,
+          "ratio_pct": 36.68,
+          "enc_ms": 0.5,
+          "dec_ms": 0.11
+        },
+        "zstd-19": {
+          "bytes": 17618,
+          "ratio_pct": 33.14,
+          "enc_ms": 14.06,
+          "dec_ms": 0.11
+        },
+        "lz4": {
+          "bytes": 28956,
+          "ratio_pct": 54.47,
+          "enc_ms": 0.15,
+          "dec_ms": 0.06
+        },
+        "7z-lzma2 (-mx=9)": {
+          "bytes": 17329,
+          "ratio_pct": 32.6,
+          "enc_ms": 23.82,
+          "dec_ms": 15.93
+        },
+        "FEF-STREAM (6T)": {
+          "bytes": 29627,
+          "ratio_pct": 55.73,
+          "enc_ms": 2.0,
+          "dec_ms": 1.0,
+          "pipeline": "fef-stream+none"
+        },
+        "FEF-HYPER 256K (6T)": {
+          "bytes": 18339,
+          "ratio_pct": 34.5,
+          "enc_ms": 15.0,
+          "dec_ms": 3.0,
+          "pipeline": "fef-hyper+lpt"
+        },
+        "FEFCON9000 -mx=8 (6T)": {
+          "bytes": 15981,
+          "ratio_pct": 30.06,
+          "enc_ms": 183.0,
+          "dec_ms": 201.0,
+          "pipeline": "fef-ai+none"
+        }
+      },
+      "paper2": {
+        "orig_bytes": 82199,
+        "zlib-1": {
+          "bytes": 35080,
+          "ratio_pct": 42.68,
+          "enc_ms": 2.55,
+          "dec_ms": 0.51
+        },
+        "zlib-9": {
+          "bytes": 29665,
+          "ratio_pct": 36.09,
+          "enc_ms": 5.27,
+          "dec_ms": 0.32
+        },
+        "bz2-9": {
+          "bytes": 25041,
+          "ratio_pct": 30.46,
+          "enc_ms": 5.92,
+          "dec_ms": 2.49
+        },
+        "lzma-6": {
+          "bytes": 27228,
+          "ratio_pct": 33.12,
+          "enc_ms": 40.9,
+          "dec_ms": 3.13
+        },
+        "zstd-1": {
+          "bytes": 32870,
+          "ratio_pct": 39.99,
+          "enc_ms": 0.42,
+          "dec_ms": 0.14
+        },
+        "zstd-3": {
+          "bytes": 30609,
+          "ratio_pct": 37.24,
+          "enc_ms": 0.72,
+          "dec_ms": 0.18
+        },
+        "zstd-19": {
+          "bytes": 27557,
+          "ratio_pct": 33.52,
+          "enc_ms": 123.34,
+          "dec_ms": 2.08
+        },
+        "lz4": {
+          "bytes": 47857,
+          "ratio_pct": 58.22,
+          "enc_ms": 0.65,
+          "dec_ms": 1.08
+        },
+        "7z-lzma2 (-mx=9)": {
+          "bytes": 27323,
+          "ratio_pct": 33.24,
+          "enc_ms": 227.21,
+          "dec_ms": 31.55
+        },
+        "FEF-STREAM (6T)": {
+          "bytes": 48170,
+          "ratio_pct": 58.6,
+          "enc_ms": 4.0,
+          "dec_ms": 7.0,
+          "pipeline": "fef-stream+none"
+        },
+        "FEF-HYPER 256K (6T)": {
+          "bytes": 29031,
+          "ratio_pct": 35.32,
+          "enc_ms": 27.0,
+          "dec_ms": 4.0,
+          "pipeline": "fef-hyper+lpt"
+        },
+        "FEFCON9000 -mx=8 (6T)": {
+          "bytes": 24560,
+          "ratio_pct": 29.88,
+          "enc_ms": 274.0,
+          "dec_ms": 94.0,
+          "pipeline": "fef-ai+none"
+        }
+      },
+      "paper3": {
+        "orig_bytes": 46526,
+        "zlib-1": {
+          "bytes": 20800,
+          "ratio_pct": 44.71,
+          "enc_ms": 1.26,
+          "dec_ms": 0.35
+        },
+        "zlib-9": {
+          "bytes": 18055,
+          "ratio_pct": 38.81,
+          "enc_ms": 2.44,
+          "dec_ms": 0.2
+        },
+        "bz2-9": {
+          "bytes": 15837,
+          "ratio_pct": 34.04,
+          "enc_ms": 3.47,
+          "dec_ms": 1.3
+        },
+        "lzma-6": {
+          "bytes": 17064,
+          "ratio_pct": 36.68,
+          "enc_ms": 13.53,
+          "dec_ms": 1.05
+        },
+        "zstd-1": {
+          "bytes": 19846,
+          "ratio_pct": 42.66,
+          "enc_ms": 0.24,
+          "dec_ms": 0.08
+        },
+        "zstd-3": {
+          "bytes": 18727,
+          "ratio_pct": 40.25,
+          "enc_ms": 0.5,
+          "dec_ms": 0.08
+        },
+        "zstd-19": {
+          "bytes": 17183,
+          "ratio_pct": 36.93,
+          "enc_ms": 12.34,
+          "dec_ms": 0.11
+        },
+        "lz4": {
+          "bytes": 28317,
+          "ratio_pct": 60.86,
+          "enc_ms": 0.15,
+          "dec_ms": 0.05
+        },
+        "7z-lzma2 (-mx=9)": {
+          "bytes": 17132,
+          "ratio_pct": 36.82,
+          "enc_ms": 22.12,
+          "dec_ms": 15.47
+        },
+        "FEF-STREAM (6T)": {
+          "bytes": 28897,
+          "ratio_pct": 62.11,
+          "enc_ms": 2.0,
+          "dec_ms": 1.0,
+          "pipeline": "fef-stream+none"
+        },
+        "FEF-HYPER 256K (6T)": {
+          "bytes": 18040,
+          "ratio_pct": 38.77,
+          "enc_ms": 14.0,
+          "dec_ms": 3.0,
+          "pipeline": "fef-hyper+lpt"
+        },
+        "FEFCON9000 -mx=8 (6T)": {
+          "bytes": 15592,
+          "ratio_pct": 33.51,
+          "enc_ms": 97.0,
+          "dec_ms": 38.0,
+          "pipeline": "fef-ai+none"
+        }
+      },
+      "paper4": {
+        "orig_bytes": 13286,
+        "zlib-1": {
+          "bytes": 6054,
+          "ratio_pct": 45.57,
+          "enc_ms": 0.22,
+          "dec_ms": 0.06
+        },
+        "zlib-9": {
+          "bytes": 5515,
+          "ratio_pct": 41.51,
+          "enc_ms": 0.4,
+          "dec_ms": 0.06
+        },
+        "bz2-9": {
+          "bytes": 5188,
+          "ratio_pct": 39.05,
+          "enc_ms": 1.46,
+          "dec_ms": 0.44
+        },
+        "lzma-6": {
+          "bytes": 5408,
+          "ratio_pct": 40.7,
+          "enc_ms": 6.0,
+          "dec_ms": 0.38
+        },
+        "zstd-1": {
+          "bytes": 5751,
+          "ratio_pct": 43.29,
+          "enc_ms": 0.14,
+          "dec_ms": 0.03
+        },
+        "zstd-3": {
+          "bytes": 5677,
+          "ratio_pct": 42.73,
+          "enc_ms": 0.12,
+          "dec_ms": 0.03
+        },
+        "zstd-19": {
+          "bytes": 5369,
+          "ratio_pct": 40.41,
+          "enc_ms": 2.75,
+          "dec_ms": 0.04
+        },
+        "lz4": {
+          "bytes": 8494,
+          "ratio_pct": 63.93,
+          "enc_ms": 0.05,
+          "dec_ms": 0.02
+        },
+        "7z-lzma2 (-mx=9)": {
+          "bytes": 5469,
+          "ratio_pct": 41.16,
+          "enc_ms": 16.95,
+          "dec_ms": 14.48
+        },
+        "FEF-STREAM (6T)": {
+          "bytes": 8822,
+          "ratio_pct": 66.4,
+          "enc_ms": 1.0,
+          "dec_ms": 1.0,
+          "pipeline": "fef-stream+none"
+        },
+        "FEF-HYPER 256K (6T)": {
+          "bytes": 5785,
+          "ratio_pct": 43.54,
+          "enc_ms": 5.0,
+          "dec_ms": 1.0,
+          "pipeline": "fef-hyper+lpt"
+        },
+        "FEFCON9000 -mx=8 (6T)": {
+          "bytes": 5102,
+          "ratio_pct": 38.4,
+          "enc_ms": 35.0,
+          "dec_ms": 15.0,
+          "pipeline": "fef-ai+none"
+        }
+      },
+      "paper5": {
+        "orig_bytes": 11954,
+        "zlib-1": {
+          "bytes": 5405,
+          "ratio_pct": 45.21,
+          "enc_ms": 0.28,
+          "dec_ms": 0.07
+        },
+        "zlib-9": {
+          "bytes": 4976,
+          "ratio_pct": 41.63,
+          "enc_ms": 0.38,
+          "dec_ms": 0.06
+        },
+        "bz2-9": {
+          "bytes": 4837,
+          "ratio_pct": 40.46,
+          "enc_ms": 1.35,
+          "dec_ms": 0.42
+        },
+        "lzma-6": {
+          "bytes": 4900,
+          "ratio_pct": 40.99,
+          "enc_ms": 5.87,
+          "dec_ms": 0.35
+        },
+        "zstd-1": {
+          "bytes": 5291,
+          "ratio_pct": 44.26,
+          "enc_ms": 0.08,
+          "dec_ms": 0.03
+        },
+        "zstd-3": {
+          "bytes": 5152,
+          "ratio_pct": 43.1,
+          "enc_ms": 0.1,
+          "dec_ms": 0.03
+        },
+        "zstd-19": {
+          "bytes": 4865,
+          "ratio_pct": 40.7,
+          "enc_ms": 2.44,
+          "dec_ms": 0.04
+        },
+        "lz4": {
+          "bytes": 7479,
+          "ratio_pct": 62.56,
+          "enc_ms": 0.04,
+          "dec_ms": 0.02
+        },
+        "7z-lzma2 (-mx=9)": {
+          "bytes": 4956,
+          "ratio_pct": 41.46,
+          "enc_ms": 17.05,
+          "dec_ms": 14.62
+        },
+        "FEF-STREAM (6T)": {
+          "bytes": 7799,
+          "ratio_pct": 65.24,
+          "enc_ms": 1.0,
+          "dec_ms": 1.0,
+          "pipeline": "fef-stream+none"
+        },
+        "FEF-HYPER 256K (6T)": {
+          "bytes": 5270,
+          "ratio_pct": 44.09,
+          "enc_ms": 5.0,
+          "dec_ms": 2.0,
+          "pipeline": "fef-hyper+lpt"
+        },
+        "FEFCON9000 -mx=8 (6T)": {
+          "bytes": 4746,
+          "ratio_pct": 39.7,
+          "enc_ms": 49.0,
+          "dec_ms": 15.0,
+          "pipeline": "fef-ai+none"
+        }
+      },
+      "paper6": {
+        "orig_bytes": 38105,
+        "zlib-1": {
+          "bytes": 15263,
+          "ratio_pct": 40.06,
+          "enc_ms": 0.56,
+          "dec_ms": 0.16
+        },
+        "zlib-9": {
+          "bytes": 13280,
+          "ratio_pct": 34.85,
+          "enc_ms": 1.58,
+          "dec_ms": 0.16
+        },
+        "bz2-9": {
+          "bytes": 12292,
+          "ratio_pct": 32.26,
+          "enc_ms": 2.87,
+          "dec_ms": 1.03
+        },
+        "lzma-6": {
+          "bytes": 12504,
+          "ratio_pct": 32.81,
+          "enc_ms": 11.72,
+          "dec_ms": 0.83
+        },
+        "zstd-1": {
+          "bytes": 14904,
+          "ratio_pct": 39.11,
+          "enc_ms": 0.18,
+          "dec_ms": 0.07
+        },
+        "zstd-3": {
+          "bytes": 14032,
+          "ratio_pct": 36.82,
+          "enc_ms": 0.42,
+          "dec_ms": 0.08
+        },
+        "zstd-19": {
+          "bytes": 12728,
+          "ratio_pct": 33.4,
+          "enc_ms": 10.27,
+          "dec_ms": 0.13
+        },
+        "lz4": {
+          "bytes": 20632,
+          "ratio_pct": 54.15,
+          "enc_ms": 0.12,
+          "dec_ms": 0.04
+        },
+        "7z-lzma2 (-mx=9)": {
+          "bytes": 12565,
+          "ratio_pct": 32.97,
+          "enc_ms": 22.68,
+          "dec_ms": 64.3
+        },
+        "FEF-STREAM (6T)": {
+          "bytes": 21236,
+          "ratio_pct": 55.73,
+          "enc_ms": 2.0,
+          "dec_ms": 1.0,
+          "pipeline": "fef-stream+none"
+        },
+        "FEF-HYPER 256K (6T)": {
+          "bytes": 13309,
+          "ratio_pct": 34.93,
+          "enc_ms": 11.0,
+          "dec_ms": 2.0,
+          "pipeline": "fef-hyper+lpt"
+        },
+        "FEFCON9000 -mx=8 (6T)": {
+          "bytes": 11805,
+          "ratio_pct": 30.98,
+          "enc_ms": 86.0,
+          "dec_ms": 39.0,
+          "pipeline": "fef-ai+none"
+        }
+      },
+      "pic": {
+        "orig_bytes": 513216,
+        "zlib-1": {
+          "bytes": 65559,
+          "ratio_pct": 12.77,
+          "enc_ms": 4.68,
+          "dec_ms": 1.34
+        },
+        "zlib-9": {
+          "bytes": 52221,
+          "ratio_pct": 10.18,
+          "enc_ms": 211.62,
+          "dec_ms": 3.65
+        },
+        "bz2-9": {
+          "bytes": 49759,
+          "ratio_pct": 9.7,
+          "enc_ms": 31.79,
+          "dec_ms": 14.87
+        },
+        "lzma-6": {
+          "bytes": 41992,
+          "ratio_pct": 8.18,
+          "enc_ms": 367.73,
+          "dec_ms": 6.48
+        },
+        "zstd-1": {
+          "bytes": 51666,
+          "ratio_pct": 10.07,
+          "enc_ms": 1.59,
+          "dec_ms": 1.0
+        },
+        "zstd-3": {
+          "bytes": 54420,
+          "ratio_pct": 10.6,
+          "enc_ms": 1.18,
+          "dec_ms": 0.5
+        },
+        "zstd-19": {
+          "bytes": 43640,
+          "ratio_pct": 8.5,
+          "enc_ms": 274.13,
+          "dec_ms": 0.66
+        },
+        "lz4": {
+          "bytes": 86999,
+          "ratio_pct": 16.95,
+          "enc_ms": 1.31,
+          "dec_ms": 0.68
+        },
+        "7z-lzma2 (-mx=9)": {
+          "bytes": 42211,
+          "ratio_pct": 8.22,
+          "enc_ms": 118.29,
+          "dec_ms": 21.98
+        },
+        "FEF-STREAM (6T)": {
+          "bytes": 86172,
+          "ratio_pct": 16.79,
+          "enc_ms": 9.0,
+          "dec_ms": 5.0,
+          "pipeline": "fef-stream+none"
+        },
+        "FEF-HYPER 256K (6T)": {
+          "bytes": 52064,
+          "ratio_pct": 10.14,
+          "enc_ms": 21.0,
+          "dec_ms": 7.0,
+          "pipeline": "fef-hyper+none"
+        },
+        "FEFCON9000 -mx=8 (6T)": {
+          "bytes": 51946,
+          "ratio_pct": 10.12,
+          "enc_ms": 19.0,
+          "dec_ms": 7.0,
+          "pipeline": "fef-hyper+none"
+        }
+      },
+      "progc": {
+        "orig_bytes": 39611,
+        "zlib-1": {
+          "bytes": 15437,
+          "ratio_pct": 38.97,
+          "enc_ms": 0.59,
+          "dec_ms": 0.17
+        },
+        "zlib-9": {
+          "bytes": 13330,
+          "ratio_pct": 33.65,
+          "enc_ms": 1.68,
+          "dec_ms": 0.15
+        },
+        "bz2-9": {
+          "bytes": 12544,
+          "ratio_pct": 31.67,
+          "enc_ms": 3.1,
+          "dec_ms": 1.15
+        },
+        "lzma-6": {
+          "bytes": 12560,
+          "ratio_pct": 31.71,
+          "enc_ms": 11.4,
+          "dec_ms": 0.84
+        },
+        "zstd-1": {
+          "bytes": 14965,
+          "ratio_pct": 37.78,
+          "enc_ms": 0.18,
+          "dec_ms": 0.07
+        },
+        "zstd-3": {
+          "bytes": 14161,
+          "ratio_pct": 35.75,
+          "enc_ms": 0.51,
+          "dec_ms": 0.08
+        },
+        "zstd-19": {
+          "bytes": 12790,
+          "ratio_pct": 32.29,
+          "enc_ms": 10.27,
+          "dec_ms": 0.1
+        },
+        "lz4": {
+          "bytes": 20926,
+          "ratio_pct": 52.83,
+          "enc_ms": 0.12,
+          "dec_ms": 0.05
+        },
+        "7z-lzma2 (-mx=9)": {
+          "bytes": 12625,
+          "ratio_pct": 31.87,
+          "enc_ms": 21.44,
+          "dec_ms": 15.46
+        },
+        "FEF-STREAM (6T)": {
+          "bytes": 21449,
+          "ratio_pct": 54.15,
+          "enc_ms": 2.0,
+          "dec_ms": 1.0,
+          "pipeline": "fef-stream+none"
+        },
+        "FEF-HYPER 256K (6T)": {
+          "bytes": 13323,
+          "ratio_pct": 33.63,
+          "enc_ms": 10.0,
+          "dec_ms": 2.0,
+          "pipeline": "fef-hyper+lpt"
+        },
+        "FEFCON9000 -mx=8 (6T)": {
+          "bytes": 11867,
+          "ratio_pct": 29.96,
+          "enc_ms": 90.0,
+          "dec_ms": 42.0,
+          "pipeline": "fef-ai+none"
+        }
+      },
+      "progl": {
+        "orig_bytes": 71646,
+        "zlib-1": {
+          "bytes": 20020,
+          "ratio_pct": 27.94,
+          "enc_ms": 0.77,
+          "dec_ms": 0.22
+        },
+        "zlib-9": {
+          "bytes": 16146,
+          "ratio_pct": 22.54,
+          "enc_ms": 4.43,
+          "dec_ms": 0.2
+        },
+        "bz2-9": {
+          "bytes": 15579,
+          "ratio_pct": 21.74,
+          "enc_ms": 4.62,
+          "dec_ms": 1.55
+        },
+        "lzma-6": {
+          "bytes": 14984,
+          "ratio_pct": 20.91,
+          "enc_ms": 16.83,
+          "dec_ms": 1.02
+        },
+        "zstd-1": {
+          "bytes": 18499,
+          "ratio_pct": 25.82,
+          "enc_ms": 0.27,
+          "dec_ms": 0.11
+        },
+        "zstd-3": {
+          "bytes": 17565,
+          "ratio_pct": 24.52,
+          "enc_ms": 0.46,
+          "dec_ms": 0.12
+        },
+        "zstd-19": {
+          "bytes": 15153,
+          "ratio_pct": 21.15,
+          "enc_ms": 25.32,
+          "dec_ms": 0.11
+        },
+        "lz4": {
+          "bytes": 27019,
+          "ratio_pct": 37.71,
+          "enc_ms": 0.15,
+          "dec_ms": 0.09
+        },
+        "7z-lzma2 (-mx=9)": {
+          "bytes": 15027,
+          "ratio_pct": 20.97,
+          "enc_ms": 24.26,
+          "dec_ms": 14.86
+        },
+        "FEF-STREAM (6T)": {
+          "bytes": 28461,
+          "ratio_pct": 39.72,
+          "enc_ms": 2.0,
+          "dec_ms": 1.0,
+          "pipeline": "fef-stream+none"
+        },
+        "FEF-HYPER 256K (6T)": {
+          "bytes": 16238,
+          "ratio_pct": 22.66,
+          "enc_ms": 17.0,
+          "dec_ms": 2.0,
+          "pipeline": "fef-hyper+lpt"
+        },
+        "FEFCON9000 -mx=8 (6T)": {
+          "bytes": 13804,
+          "ratio_pct": 19.27,
+          "enc_ms": 124.0,
+          "dec_ms": 49.0,
+          "pipeline": "fef-ai+none"
+        }
+      },
+      "progp": {
+        "orig_bytes": 49379,
+        "zlib-1": {
+          "bytes": 13364,
+          "ratio_pct": 27.06,
+          "enc_ms": 0.51,
+          "dec_ms": 0.16
+        },
+        "zlib-9": {
+          "bytes": 11168,
+          "ratio_pct": 22.62,
+          "enc_ms": 3.64,
+          "dec_ms": 0.15
+        },
+        "bz2-9": {
+          "bytes": 10710,
+          "ratio_pct": 21.69,
+          "enc_ms": 3.29,
+          "dec_ms": 1.0
+        },
+        "lzma-6": {
+          "bytes": 10352,
+          "ratio_pct": 20.96,
+          "enc_ms": 12.24,
+          "dec_ms": 0.72
+        },
+        "zstd-1": {
+          "bytes": 12839,
+          "ratio_pct": 26.0,
+          "enc_ms": 0.17,
+          "dec_ms": 0.07
+        },
+        "zstd-3": {
+          "bytes": 12144,
+          "ratio_pct": 24.59,
+          "enc_ms": 0.37,
+          "dec_ms": 0.07
+        },
+        "zstd-19": {
+          "bytes": 10450,
+          "ratio_pct": 21.16,
+          "enc_ms": 16.4,
+          "dec_ms": 0.09
+        },
+        "lz4": {
+          "bytes": 18740,
+          "ratio_pct": 37.95,
+          "enc_ms": 0.1,
+          "dec_ms": 0.06
+        },
+        "7z-lzma2 (-mx=9)": {
+          "bytes": 10394,
+          "ratio_pct": 21.05,
+          "enc_ms": 21.13,
+          "dec_ms": 16.74
+        },
+        "FEF-STREAM (6T)": {
+          "bytes": 19124,
+          "ratio_pct": 38.73,
+          "enc_ms": 2.0,
+          "dec_ms": 2.0,
+          "pipeline": "fef-stream+none"
+        },
+        "FEF-HYPER 256K (6T)": {
+          "bytes": 11102,
+          "ratio_pct": 22.48,
+          "enc_ms": 12.0,
+          "dec_ms": 2.0,
+          "pipeline": "fef-hyper+lpt"
+        },
+        "FEFCON9000 -mx=8 (6T)": {
+          "bytes": 9826,
+          "ratio_pct": 19.9,
+          "enc_ms": 101.0,
+          "dec_ms": 40.0,
+          "pipeline": "fef-ai+none"
+        }
+      },
+      "trans": {
+        "orig_bytes": 93695,
+        "zlib-1": {
+          "bytes": 23948,
+          "ratio_pct": 25.56,
+          "enc_ms": 0.86,
+          "dec_ms": 0.35
+        },
+        "zlib-9": {
+          "bytes": 18916,
+          "ratio_pct": 20.19,
+          "enc_ms": 3.33,
+          "dec_ms": 0.24
+        },
+        "bz2-9": {
+          "bytes": 17899,
+          "ratio_pct": 19.1,
+          "enc_ms": 6.49,
+          "dec_ms": 1.89
+        },
+        "lzma-6": {
+          "bytes": 16720,
+          "ratio_pct": 17.85,
+          "enc_ms": 20.61,
+          "dec_ms": 1.21
+        },
+        "zstd-1": {
+          "bytes": 21875,
+          "ratio_pct": 23.35,
+          "enc_ms": 0.29,
+          "dec_ms": 0.13
+        },
+        "zstd-3": {
+          "bytes": 20557,
+          "ratio_pct": 21.94,
+          "enc_ms": 0.43,
+          "dec_ms": 0.12
+        },
+        "zstd-19": {
+          "bytes": 17294,
+          "ratio_pct": 18.46,
+          "enc_ms": 40.3,
+          "dec_ms": 0.1
+        },
+        "lz4": {
+          "bytes": 30073,
+          "ratio_pct": 32.1,
+          "enc_ms": 0.19,
+          "dec_ms": 0.11
+        },
+        "7z-lzma2 (-mx=9)": {
+          "bytes": 16783,
+          "ratio_pct": 17.91,
+          "enc_ms": 25.0,
+          "dec_ms": 16.17
+        },
+        "FEF-STREAM (6T)": {
+          "bytes": 30609,
+          "ratio_pct": 32.67,
+          "enc_ms": 2.0,
+          "dec_ms": 2.0,
+          "pipeline": "fef-stream+none"
+        },
+        "FEF-HYPER 256K (6T)": {
+          "bytes": 18074,
+          "ratio_pct": 19.29,
+          "enc_ms": 18.0,
+          "dec_ms": 3.0,
+          "pipeline": "fef-hyper+lpt"
+        },
+        "FEFCON9000 -mx=8 (6T)": {
+          "bytes": 15547,
+          "ratio_pct": 16.59,
+          "enc_ms": 169.0,
+          "dec_ms": 75.0,
+          "pipeline": "fef-ai+none"
+        }
+      }
+    }
+  },
+  "silesia": {
+    "total_bytes": 211938580,
+    "file_count": 12,
+    "aggregate": {
+      "zlib-1": {
+        "bytes": 77246811,
+        "enc_ms": 3017.8701999248005,
+        "dec_ms": 716.6360000846907
+      },
+      "zlib-9": {
+        "bytes": 67643273,
+        "enc_ms": 19037.10520011373,
+        "dec_ms": 675.6421998725273
+      },
+      "bz2-9": {
+        "bytes": 54506769,
+        "enc_ms": 15747.853399952874,
+        "dec_ms": 5675.488600158133
+      },
+      "lzma-6": {
+        "bytes": 49233340,
+        "enc_ms": 77337.35310006887,
+        "dec_ms": 2977.3613000870682
+      },
+      "zstd-1": {
+        "bytes": 73229468,
+        "enc_ms": 629.3406999320723,
+        "dec_ms": 261.83130010031164
+      },
+      "zstd-3": {
+        "bytes": 66137723,
+        "enc_ms": 1054.1401999653317,
+        "dec_ms": 299.469500023406
+      },
+      "zstd-19": {
+        "bytes": 52891946,
+        "enc_ms": 80628.72190005146,
+        "dec_ms": 314.5631999359466
+      },
+      "lz4": {
+        "bytes": 100914799,
+        "enc_ms": 411.0869999858551,
+        "dec_ms": 126.71559990849346
+      },
+      "7z-lzma2 (-mx=6)": {
+        "bytes": 49608949,
+        "enc_ms": 44849.546500016004,
+        "dec_ms": 1994.5971999550238
+      },
+      "7z-lzma2 (-mx=9)": {
+        "bytes": 48758631,
+        "enc_ms": 50076.490100007504,
+        "dec_ms": 1972.6768000400625
+      },
+      "FEF-STREAM (6T)": {
+        "bytes": 100039619,
+        "enc_ms": 2553.0,
+        "dec_ms": 1520.0
+      },
+      "FEF-HYPER 256K (6T)": {
+        "bytes": 62456430,
+        "enc_ms": 9790.0,
+        "dec_ms": 2374.0
+      },
+      "FEF-HYPER 4MB (6T)": {
+        "bytes": 58589330,
+        "enc_ms": 18886.0,
+        "dec_ms": 2914.0
+      }
+    },
+    "cm_neural_samples": {
+      "xml": {
+        "orig_bytes": 5345280,
+        "bytes": 488373,
+        "ratio_pct": 9.14,
+        "enc_ms": 2502.1,
+        "dec_ms": 397.4,
+        "pipeline": "fef-ultra+lpt"
+      },
+      "ooffice": {
+        "orig_bytes": 6152192,
+        "bytes": 2825044,
+        "ratio_pct": 45.92,
+        "enc_ms": 581.5,
+        "dec_ms": 310.3,
+        "pipeline": "fef-hyper+none"
+      }
+    },
+    "per_file": {
+      "dickens": {
+        "orig_bytes": 10192446,
+        "zlib-1": {
+          "bytes": 4585618,
+          "ratio_pct": 44.99,
+          "enc_ms": 173.7,
+          "dec_ms": 39.0
+        },
+        "zlib-9": {
+          "bytes": 3854735,
+          "ratio_pct": 37.82,
+          "enc_ms": 858.7,
+          "dec_ms": 37.4
+        },
+        "bz2-9": {
+          "bytes": 2799520,
+          "ratio_pct": 27.47,
+          "enc_ms": 737.4,
+          "dec_ms": 313.3
+        },
+        "lzma-6": {
+          "bytes": 2831676,
+          "ratio_pct": 27.78,
+          "enc_ms": 6341.3,
+          "dec_ms": 136.2
+        },
+        "zstd-1": {
+          "bytes": 4261734,
+          "ratio_pct": 41.81,
+          "enc_ms": 45.2,
+          "dec_ms": 14.0
+        },
+        "zstd-3": {
+          "bytes": 3663504,
+          "ratio_pct": 35.94,
+          "enc_ms": 72.9,
+          "dec_ms": 17.7
+        },
+        "zstd-19": {
+          "bytes": 2849941,
+          "ratio_pct": 27.96,
+          "enc_ms": 4994.4,
+          "dec_ms": 17.6
+        },
+        "lz4": {
+          "bytes": 6430049,
+          "ratio_pct": 63.09,
+          "enc_ms": 30.5,
+          "dec_ms": 6.8
+        },
+        "7z-lzma2 (-mx=6)": {
+          "bytes": 2831369,
+          "ratio_pct": 27.78,
+          "enc_ms": 3821.0,
+          "dec_ms": 101.5
+        },
+        "7z-lzma2 (-mx=9)": {
+          "bytes": 2831111,
+          "ratio_pct": 27.78,
+          "enc_ms": 3555.4,
+          "dec_ms": 101.4
+        },
+        "FEF-STREAM (6T)": {
+          "bytes": 6311659,
+          "ratio_pct": 61.92,
+          "enc_ms": 129.0,
+          "dec_ms": 76.0,
+          "pipeline": "fef-stream+none"
+        },
+        "FEF-HYPER 256K (6T)": {
+          "bytes": 3669712,
+          "ratio_pct": 36.0,
+          "enc_ms": 735.0,
+          "dec_ms": 122.0,
+          "pipeline": "fef-hyper+lpt"
+        },
+        "FEF-HYPER 4MB (6T)": {
+          "bytes": 3384440,
+          "ratio_pct": 33.21,
+          "enc_ms": 1771.0,
+          "dec_ms": 158.0,
+          "pipeline": "fef-hyper+lpt"
+        }
+      },
+      "mozilla": {
+        "orig_bytes": 51220480,
+        "zlib-1": {
+          "bytes": 20577226,
+          "ratio_pct": 40.17,
+          "enc_ms": 829.9,
+          "dec_ms": 190.4
+        },
+        "zlib-9": {
+          "bytes": 19044396,
+          "ratio_pct": 37.18,
+          "enc_ms": 7644.8,
+          "dec_ms": 177.8
+        },
+        "bz2-9": {
+          "bytes": 17914392,
+          "ratio_pct": 34.98,
+          "enc_ms": 3199.4,
+          "dec_ms": 1443.4
+        },
+        "lzma-6": {
+          "bytes": 13503600,
+          "ratio_pct": 26.36,
+          "enc_ms": 17030.5,
+          "dec_ms": 847.6
+        },
+        "zstd-1": {
+          "bytes": 19968503,
+          "ratio_pct": 38.99,
+          "enc_ms": 153.7,
+          "dec_ms": 71.2
+        },
+        "zstd-3": {
+          "bytes": 18227296,
+          "ratio_pct": 35.59,
+          "enc_ms": 245.9,
+          "dec_ms": 75.9
+        },
+        "zstd-19": {
+          "bytes": 15065760,
+          "ratio_pct": 29.41,
+          "enc_ms": 16800.5,
+          "dec_ms": 89.5
+        },
+        "lz4": {
+          "bytes": 26441653,
+          "ratio_pct": 51.62,
+          "enc_ms": 91.9,
+          "dec_ms": 31.2
+        },
+        "7z-lzma2 (-mx=6)": {
+          "bytes": 13457476,
+          "ratio_pct": 26.27,
+          "enc_ms": 8884.0,
+          "dec_ms": 524.5
+        },
+        "7z-lzma2 (-mx=9)": {
+          "bytes": 13344686,
+          "ratio_pct": 26.05,
+          "enc_ms": 9905.5,
+          "dec_ms": 524.7
+        },
+        "FEF-STREAM (6T)": {
+          "bytes": 25996782,
+          "ratio_pct": 50.75,
+          "enc_ms": 618.0,
+          "dec_ms": 365.0,
+          "pipeline": "fef-stream+none"
+        },
+        "FEF-HYPER 256K (6T)": {
+          "bytes": 17887404,
+          "ratio_pct": 34.92,
+          "enc_ms": 1571.0,
+          "dec_ms": 597.0,
+          "pipeline": "fef-hyper+none"
+        },
+        "FEF-HYPER 4MB (6T)": {
+          "bytes": 17092574,
+          "ratio_pct": 33.37,
+          "enc_ms": 3522.0,
+          "dec_ms": 620.0,
+          "pipeline": "fef-hyper+none"
+        }
+      },
+      "mr": {
+        "orig_bytes": 9970564,
+        "zlib-1": {
+          "bytes": 3828366,
+          "ratio_pct": 38.4,
+          "enc_ms": 134.7,
+          "dec_ms": 32.3
+        },
+        "zlib-9": {
+          "bytes": 3660794,
+          "ratio_pct": 36.72,
+          "enc_ms": 1413.0,
+          "dec_ms": 32.8
+        },
+        "bz2-9": {
+          "bytes": 2441280,
+          "ratio_pct": 24.48,
+          "enc_ms": 471.7,
+          "dec_ms": 218.0
+        },
+        "lzma-6": {
+          "bytes": 2750228,
+          "ratio_pct": 27.58,
+          "enc_ms": 3551.6,
+          "dec_ms": 176.3
+        },
+        "zstd-1": {
+          "bytes": 3813409,
+          "ratio_pct": 38.25,
+          "enc_ms": 34.7,
+          "dec_ms": 12.9
+        },
+        "zstd-3": {
+          "bytes": 3547526,
+          "ratio_pct": 35.58,
+          "enc_ms": 61.0,
+          "dec_ms": 15.6
+        },
+        "zstd-19": {
+          "bytes": 3107144,
+          "ratio_pct": 31.16,
+          "enc_ms": 3087.5,
+          "dec_ms": 17.9
+        },
+        "lz4": {
+          "bytes": 5443900,
+          "ratio_pct": 54.6,
+          "enc_ms": 19.0,
+          "dec_ms": 6.0
+        },
+        "7z-lzma2 (-mx=6)": {
+          "bytes": 2749857,
+          "ratio_pct": 27.58,
+          "enc_ms": 1967.5,
+          "dec_ms": 124.0
+        },
+        "7z-lzma2 (-mx=9)": {
+          "bytes": 2748257,
+          "ratio_pct": 27.56,
+          "enc_ms": 2110.3,
+          "dec_ms": 118.9
+        },
+        "FEF-STREAM (6T)": {
+          "bytes": 5656180,
+          "ratio_pct": 56.73,
+          "enc_ms": 122.0,
+          "dec_ms": 73.0,
+          "pipeline": "fef-stream+none"
+        },
+        "FEF-HYPER 256K (6T)": {
+          "bytes": 3125790,
+          "ratio_pct": 31.35,
+          "enc_ms": 368.0,
+          "dec_ms": 115.0,
+          "pipeline": "fef-hyper+bemt32"
+        },
+        "FEF-HYPER 4MB (6T)": {
+          "bytes": 3139652,
+          "ratio_pct": 31.49,
+          "enc_ms": 715.0,
+          "dec_ms": 148.0,
+          "pipeline": "fef-hyper+none"
+        }
+      },
+      "nci": {
+        "orig_bytes": 33553445,
+        "zlib-1": {
+          "bytes": 4624597,
+          "ratio_pct": 13.78,
+          "enc_ms": 197.5,
+          "dec_ms": 65.7
+        },
+        "zlib-9": {
+          "bytes": 2988001,
+          "ratio_pct": 8.91,
+          "enc_ms": 2250.4,
+          "dec_ms": 54.0
+        },
+        "bz2-9": {
+          "bytes": 1812734,
+          "ratio_pct": 5.4,
+          "enc_ms": 3793.9,
+          "dec_ms": 665.2
+        },
+        "lzma-6": {
+          "bytes": 1779272,
+          "ratio_pct": 5.3,
+          "enc_ms": 7444.2,
+          "dec_ms": 145.5
+        },
+        "zstd-1": {
+          "bytes": 2848578,
+          "ratio_pct": 8.49,
+          "enc_ms": 47.7,
+          "dec_ms": 27.0
+        },
+        "zstd-3": {
+          "bytes": 2833843,
+          "ratio_pct": 8.45,
+          "enc_ms": 57.0,
+          "dec_ms": 27.8
+        },
+        "zstd-19": {
+          "bytes": 1664984,
+          "ratio_pct": 4.96,
+          "enc_ms": 14318.4,
+          "dec_ms": 22.6
+        },
+        "lz4": {
+          "bytes": 5541821,
+          "ratio_pct": 16.52,
+          "enc_ms": 36.0,
+          "dec_ms": 18.1
+        },
+        "7z-lzma2 (-mx=6)": {
+          "bytes": 1965666,
+          "ratio_pct": 5.86,
+          "enc_ms": 4391.0,
+          "dec_ms": 119.8
+        },
+        "7z-lzma2 (-mx=9)": {
+          "bytes": 1741410,
+          "ratio_pct": 5.19,
+          "enc_ms": 7230.2,
+          "dec_ms": 115.9
+        },
+        "FEF-STREAM (6T)": {
+          "bytes": 5927966,
+          "ratio_pct": 17.67,
+          "enc_ms": 379.0,
+          "dec_ms": 224.0,
+          "pipeline": "fef-stream+none"
+        },
+        "FEF-HYPER 256K (6T)": {
+          "bytes": 2700422,
+          "ratio_pct": 8.05,
+          "enc_ms": 1330.0,
+          "dec_ms": 270.0,
+          "pipeline": "fef-hyper+lpt"
+        },
+        "FEF-HYPER 4MB (6T)": {
+          "bytes": 2381956,
+          "ratio_pct": 7.1,
+          "enc_ms": 1838.0,
+          "dec_ms": 275.0,
+          "pipeline": "fef-hyper+lpt"
+        }
+      },
+      "ooffice": {
+        "orig_bytes": 6152192,
+        "zlib-1": {
+          "bytes": 3290532,
+          "ratio_pct": 53.49,
+          "enc_ms": 140.8,
+          "dec_ms": 32.4
+        },
+        "zlib-9": {
+          "bytes": 3092926,
+          "ratio_pct": 50.27,
+          "enc_ms": 550.4,
+          "dec_ms": 29.7
+        },
+        "bz2-9": {
+          "bytes": 2862526,
+          "ratio_pct": 46.53,
+          "enc_ms": 403.8,
+          "dec_ms": 230.9
+        },
+        "lzma-6": {
+          "bytes": 2426816,
+          "ratio_pct": 39.45,
+          "enc_ms": 2119.0,
+          "dec_ms": 150.4
+        },
+        "zstd-1": {
+          "bytes": 3593224,
+          "ratio_pct": 58.41,
+          "enc_ms": 25.5,
+          "dec_ms": 11.4
+        },
+        "zstd-3": {
+          "bytes": 3126146,
+          "ratio_pct": 50.81,
+          "enc_ms": 47.8,
+          "dec_ms": 12.7
+        },
+        "zstd-19": {
+          "bytes": 2595003,
+          "ratio_pct": 42.18,
+          "enc_ms": 1880.4,
+          "dec_ms": 13.7
+        },
+        "lz4": {
+          "bytes": 4339979,
+          "ratio_pct": 70.54,
+          "enc_ms": 14.2,
+          "dec_ms": 4.0
+        },
+        "7z-lzma2 (-mx=6)": {
+          "bytes": 2428026,
+          "ratio_pct": 39.47,
+          "enc_ms": 914.7,
+          "dec_ms": 98.9
+        },
+        "7z-lzma2 (-mx=9)": {
+          "bytes": 2425568,
+          "ratio_pct": 39.43,
+          "enc_ms": 991.9,
+          "dec_ms": 101.6
+        },
+        "FEF-STREAM (6T)": {
+          "bytes": 4123190,
+          "ratio_pct": 67.02,
+          "enc_ms": 78.0,
+          "dec_ms": 47.0,
+          "pipeline": "fef-stream+none"
+        },
+        "FEF-HYPER 256K (6T)": {
+          "bytes": 2838117,
+          "ratio_pct": 46.13,
+          "enc_ms": 311.0,
+          "dec_ms": 89.0,
+          "pipeline": "fef-hyper+none"
+        },
+        "FEF-HYPER 4MB (6T)": {
+          "bytes": 2471157,
+          "ratio_pct": 40.17,
+          "enc_ms": 1114.0,
+          "dec_ms": 165.0,
+          "pipeline": "fef-hyper+bcj-x86"
+        }
+      },
+      "osdb": {
+        "orig_bytes": 10085684,
+        "zlib-1": {
+          "bytes": 4076391,
+          "ratio_pct": 40.42,
+          "enc_ms": 158.6,
+          "dec_ms": 35.7
+        },
+        "zlib-9": {
+          "bytes": 3673177,
+          "ratio_pct": 36.42,
+          "enc_ms": 455.7,
+          "dec_ms": 32.8
+        },
+        "bz2-9": {
+          "bytes": 2802792,
+          "ratio_pct": 27.79,
+          "enc_ms": 674.4,
+          "dec_ms": 330.7
+        },
+        "lzma-6": {
+          "bytes": 2850104,
+          "ratio_pct": 28.26,
+          "enc_ms": 3903.4,
+          "dec_ms": 171.7
+        },
+        "zstd-1": {
+          "bytes": 3729819,
+          "ratio_pct": 36.98,
+          "enc_ms": 32.2,
+          "dec_ms": 12.1
+        },
+        "zstd-3": {
+          "bytes": 3501457,
+          "ratio_pct": 34.72,
+          "enc_ms": 53.1,
+          "dec_ms": 14.3
+        },
+        "zstd-19": {
+          "bytes": 3100173,
+          "ratio_pct": 30.74,
+          "enc_ms": 3487.1,
+          "dec_ms": 14.6
+        },
+        "lz4": {
+          "bytes": 5258269,
+          "ratio_pct": 52.14,
+          "enc_ms": 25.6,
+          "dec_ms": 6.4
+        },
+        "7z-lzma2 (-mx=6)": {
+          "bytes": 2871828,
+          "ratio_pct": 28.47,
+          "enc_ms": 1822.7,
+          "dec_ms": 114.8
+        },
+        "7z-lzma2 (-mx=9)": {
+          "bytes": 2851796,
+          "ratio_pct": 28.28,
+          "enc_ms": 1886.3,
+          "dec_ms": 111.6
+        },
+        "FEF-STREAM (6T)": {
+          "bytes": 4909986,
+          "ratio_pct": 48.68,
+          "enc_ms": 122.0,
+          "dec_ms": 73.0,
+          "pipeline": "fef-stream+none"
+        },
+        "FEF-HYPER 256K (6T)": {
+          "bytes": 3442739,
+          "ratio_pct": 34.13,
+          "enc_ms": 295.0,
+          "dec_ms": 120.0,
+          "pipeline": "fef-hyper+none"
+        },
+        "FEF-HYPER 4MB (6T)": {
+          "bytes": 3300735,
+          "ratio_pct": 32.73,
+          "enc_ms": 802.0,
+          "dec_ms": 167.0,
+          "pipeline": "fef-hyper+none"
+        }
+      },
+      "reymont": {
+        "orig_bytes": 6627202,
+        "zlib-1": {
+          "bytes": 2376430,
+          "ratio_pct": 35.86,
+          "enc_ms": 94.7,
+          "dec_ms": 23.5
+        },
+        "zlib-9": {
+          "bytes": 1823196,
+          "ratio_pct": 27.51,
+          "enc_ms": 1117.6,
+          "dec_ms": 21.5
+        },
+        "bz2-9": {
+          "bytes": 1246230,
+          "ratio_pct": 18.8,
+          "enc_ms": 433.6,
+          "dec_ms": 185.9
+        },
+        "lzma-6": {
+          "bytes": 1317152,
+          "ratio_pct": 19.87,
+          "enc_ms": 3390.6,
+          "dec_ms": 71.5
+        },
+        "zstd-1": {
+          "bytes": 2149170,
+          "ratio_pct": 32.43,
+          "enc_ms": 27.0,
+          "dec_ms": 9.3
+        },
+        "zstd-3": {
+          "bytes": 1937973,
+          "ratio_pct": 29.24,
+          "enc_ms": 36.8,
+          "dec_ms": 10.5
+        },
+        "zstd-19": {
+          "bytes": 1348458,
+          "ratio_pct": 20.35,
+          "enc_ms": 3051.7,
+          "dec_ms": 9.2
+        },
+        "lz4": {
+          "bytes": 3183061,
+          "ratio_pct": 48.03,
+          "enc_ms": 18.6,
+          "dec_ms": 4.5
+        },
+        "7z-lzma2 (-mx=6)": {
+          "bytes": 1340967,
+          "ratio_pct": 20.23,
+          "enc_ms": 2384.9,
+          "dec_ms": 60.2
+        },
+        "7z-lzma2 (-mx=9)": {
+          "bytes": 1318394,
+          "ratio_pct": 19.89,
+          "enc_ms": 1946.8,
+          "dec_ms": 59.1
+        },
+        "FEF-STREAM (6T)": {
+          "bytes": 3517467,
+          "ratio_pct": 53.08,
+          "enc_ms": 85.0,
+          "dec_ms": 50.0,
+          "pipeline": "fef-stream+none"
+        },
+        "FEF-HYPER 256K (6T)": {
+          "bytes": 1845715,
+          "ratio_pct": 27.85,
+          "enc_ms": 281.0,
+          "dec_ms": 76.0,
+          "pipeline": "fef-hyper+lpt"
+        },
+        "FEF-HYPER 4MB (6T)": {
+          "bytes": 1761530,
+          "ratio_pct": 26.58,
+          "enc_ms": 871.0,
+          "dec_ms": 123.0,
+          "pipeline": "fef-hyper+lpt"
+        }
+      },
+      "samba": {
+        "orig_bytes": 21606400,
+        "zlib-1": {
+          "bytes": 6329455,
+          "ratio_pct": 29.29,
+          "enc_ms": 245.9,
+          "dec_ms": 62.4
+        },
+        "zlib-9": {
+          "bytes": 5402710,
+          "ratio_pct": 25.01,
+          "enc_ms": 1141.3,
+          "dec_ms": 56.3
+        },
+        "bz2-9": {
+          "bytes": 4549759,
+          "ratio_pct": 21.06,
+          "enc_ms": 1374.7,
+          "dec_ms": 485.0
+        },
+        "lzma-6": {
+          "bytes": 3787400,
+          "ratio_pct": 17.53,
+          "enc_ms": 5774.8,
+          "dec_ms": 226.4
+        },
+        "zstd-1": {
+          "bytes": 5487600,
+          "ratio_pct": 25.4,
+          "enc_ms": 53.4,
+          "dec_ms": 22.7
+        },
+        "zstd-3": {
+          "bytes": 4955117,
+          "ratio_pct": 22.93,
+          "enc_ms": 81.8,
+          "dec_ms": 25.4
+        },
+        "zstd-19": {
+          "bytes": 3897788,
+          "ratio_pct": 18.04,
+          "enc_ms": 6491.9,
+          "dec_ms": 22.9
+        },
+        "lz4": {
+          "bytes": 7721963,
+          "ratio_pct": 35.74,
+          "enc_ms": 35.8,
+          "dec_ms": 12.4
+        },
+        "7z-lzma2 (-mx=6)": {
+          "bytes": 3856879,
+          "ratio_pct": 17.85,
+          "enc_ms": 2881.5,
+          "dec_ms": 153.2
+        },
+        "7z-lzma2 (-mx=9)": {
+          "bytes": 3759770,
+          "ratio_pct": 17.4,
+          "enc_ms": 3335.2,
+          "dec_ms": 152.0
+        },
+        "FEF-STREAM (6T)": {
+          "bytes": 7928264,
+          "ratio_pct": 36.69,
+          "enc_ms": 257.0,
+          "dec_ms": 154.0,
+          "pipeline": "fef-stream+none"
+        },
+        "FEF-HYPER 256K (6T)": {
+          "bytes": 5011778,
+          "ratio_pct": 23.2,
+          "enc_ms": 1056.0,
+          "dec_ms": 226.0,
+          "pipeline": "fef-hyper+lpt"
+        },
+        "FEF-HYPER 4MB (6T)": {
+          "bytes": 4444270,
+          "ratio_pct": 20.57,
+          "enc_ms": 1326.0,
+          "dec_ms": 270.0,
+          "pipeline": "fef-hyper+lpt"
+        }
+      },
+      "sao": {
+        "orig_bytes": 7251944,
+        "zlib-1": {
+          "bytes": 5567774,
+          "ratio_pct": 76.78,
+          "enc_ms": 213.2,
+          "dec_ms": 33.9
+        },
+        "zlib-9": {
+          "bytes": 5325920,
+          "ratio_pct": 73.44,
+          "enc_ms": 537.5,
+          "dec_ms": 30.9
+        },
+        "bz2-9": {
+          "bytes": 4940524,
+          "ratio_pct": 68.13,
+          "enc_ms": 577.6,
+          "dec_ms": 309.5
+        },
+        "lzma-6": {
+          "bytes": 4415072,
+          "ratio_pct": 60.88,
+          "enc_ms": 2654.3,
+          "dec_ms": 261.4
+        },
+        "zstd-1": {
+          "bytes": 6250010,
+          "ratio_pct": 86.18,
+          "enc_ms": 32.3,
+          "dec_ms": 12.2
+        },
+        "zstd-3": {
+          "bytes": 5527504,
+          "ratio_pct": 76.22,
+          "enc_ms": 66.3,
+          "dec_ms": 14.8
+        },
+        "zstd-19": {
+          "bytes": 5000572,
+          "ratio_pct": 68.95,
+          "enc_ms": 2007.4,
+          "dec_ms": 14.0
+        },
+        "lz4": {
+          "bytes": 6790933,
+          "ratio_pct": 93.64,
+          "enc_ms": 16.5,
+          "dec_ms": 4.3
+        },
+        "7z-lzma2 (-mx=6)": {
+          "bytes": 4413908,
+          "ratio_pct": 60.87,
+          "enc_ms": 1138.4,
+          "dec_ms": 154.3
+        },
+        "7z-lzma2 (-mx=9)": {
+          "bytes": 4413926,
+          "ratio_pct": 60.87,
+          "enc_ms": 1095.4,
+          "dec_ms": 151.5
+        },
+        "FEF-STREAM (6T)": {
+          "bytes": 6421213,
+          "ratio_pct": 88.54,
+          "enc_ms": 89.0,
+          "dec_ms": 54.0,
+          "pipeline": "fef-stream+none"
+        },
+        "FEF-HYPER 256K (6T)": {
+          "bytes": 4984681,
+          "ratio_pct": 68.74,
+          "enc_ms": 275.0,
+          "dec_ms": 129.0,
+          "pipeline": "fef-hyper+none"
+        },
+        "FEF-HYPER 4MB (6T)": {
+          "bytes": 4957495,
+          "ratio_pct": 68.36,
+          "enc_ms": 1596.0,
+          "dec_ms": 260.0,
+          "pipeline": "fef-hyper+none"
+        }
+      },
+      "webster": {
+        "orig_bytes": 41458703,
+        "zlib-1": {
+          "bytes": 14991242,
+          "ratio_pct": 36.16,
+          "enc_ms": 580.4,
+          "dec_ms": 147.2
+        },
+        "zlib-9": {
+          "bytes": 12073475,
+          "ratio_pct": 29.12,
+          "enc_ms": 2513.6,
+          "dec_ms": 139.9
+        },
+        "bz2-9": {
+          "bytes": 8644714,
+          "ratio_pct": 20.85,
+          "enc_ms": 3053.5,
+          "dec_ms": 1096.7
+        },
+        "lzma-6": {
+          "bytes": 8628848,
+          "ratio_pct": 20.81,
+          "enc_ms": 21290.5,
+          "dec_ms": 464.0
+        },
+        "zstd-1": {
+          "bytes": 13661986,
+          "ratio_pct": 32.95,
+          "enc_ms": 151.3,
+          "dec_ms": 51.4
+        },
+        "zstd-3": {
+          "bytes": 12096850,
+          "ratio_pct": 29.18,
+          "enc_ms": 239.5,
+          "dec_ms": 63.0
+        },
+        "zstd-19": {
+          "bytes": 8679359,
+          "ratio_pct": 20.93,
+          "enc_ms": 20345.1,
+          "dec_ms": 65.9
+        },
+        "lz4": {
+          "bytes": 20145891,
+          "ratio_pct": 48.59,
+          "enc_ms": 106.2,
+          "dec_ms": 25.8
+        },
+        "7z-lzma2 (-mx=6)": {
+          "bytes": 8728881,
+          "ratio_pct": 21.05,
+          "enc_ms": 14892.3,
+          "dec_ms": 324.9
+        },
+        "7z-lzma2 (-mx=9)": {
+          "bytes": 8388839,
+          "ratio_pct": 20.23,
+          "enc_ms": 16071.5,
+          "dec_ms": 320.8
+        },
+        "FEF-STREAM (6T)": {
+          "bytes": 20008388,
+          "ratio_pct": 48.26,
+          "enc_ms": 503.0,
+          "dec_ms": 302.0,
+          "pipeline": "fef-stream+none"
+        },
+        "FEF-HYPER 256K (6T)": {
+          "bytes": 11698173,
+          "ratio_pct": 28.22,
+          "enc_ms": 2907.0,
+          "dec_ms": 452.0,
+          "pipeline": "fef-hyper+lpt"
+        },
+        "FEF-HYPER 4MB (6T)": {
+          "bytes": 10723625,
+          "ratio_pct": 25.87,
+          "enc_ms": 3703.0,
+          "dec_ms": 435.0,
+          "pipeline": "fef-hyper+lpt"
+        }
+      },
+      "x-ray": {
+        "orig_bytes": 8474240,
+        "zlib-1": {
+          "bytes": 6033932,
+          "ratio_pct": 71.2,
+          "enc_ms": 205.4,
+          "dec_ms": 41.8
+        },
+        "zlib-9": {
+          "bytes": 6045038,
+          "ratio_pct": 71.33,
+          "enc_ms": 367.5,
+          "dec_ms": 52.4
+        },
+        "bz2-9": {
+          "bytes": 4051112,
+          "ratio_pct": 47.81,
+          "enc_ms": 540.7,
+          "dec_ms": 297.9
+        },
+        "lzma-6": {
+          "bytes": 4489912,
+          "ratio_pct": 52.98,
+          "enc_ms": 2914.4,
+          "dec_ms": 294.8
+        },
+        "zstd-1": {
+          "bytes": 6772118,
+          "ratio_pct": 79.91,
+          "enc_ms": 16.8,
+          "dec_ms": 13.2
+        },
+        "zstd-3": {
+          "bytes": 6085208,
+          "ratio_pct": 71.81,
+          "enc_ms": 79.5,
+          "dec_ms": 17.2
+        },
+        "zstd-19": {
+          "bytes": 5129823,
+          "ratio_pct": 60.53,
+          "enc_ms": 2617.8,
+          "dec_ms": 22.5
+        },
+        "lz4": {
+          "bytes": 8387862,
+          "ratio_pct": 98.98,
+          "enc_ms": 9.3,
+          "dec_ms": 3.9
+        },
+        "7z-lzma2 (-mx=6)": {
+          "bytes": 4479179,
+          "ratio_pct": 52.86,
+          "enc_ms": 1209.2,
+          "dec_ms": 182.7
+        },
+        "7z-lzma2 (-mx=9)": {
+          "bytes": 4479871,
+          "ratio_pct": 52.86,
+          "enc_ms": 1212.4,
+          "dec_ms": 181.2
+        },
+        "FEF-STREAM (6T)": {
+          "bytes": 7947580,
+          "ratio_pct": 93.79,
+          "enc_ms": 106.0,
+          "dec_ms": 64.0,
+          "pipeline": "fef-stream+none"
+        },
+        "FEF-HYPER 256K (6T)": {
+          "bytes": 4632428,
+          "ratio_pct": 54.66,
+          "enc_ms": 390.0,
+          "dec_ms": 128.0,
+          "pipeline": "fef-hyper+bemt32"
+        },
+        "FEF-HYPER 4MB (6T)": {
+          "bytes": 4401501,
+          "ratio_pct": 51.94,
+          "enc_ms": 1024.0,
+          "dec_ms": 227.0,
+          "pipeline": "fef-hyper+bemt32"
+        }
+      },
+      "xml": {
+        "orig_bytes": 5345280,
+        "zlib-1": {
+          "bytes": 965248,
+          "ratio_pct": 18.06,
+          "enc_ms": 43.1,
+          "dec_ms": 12.3
+        },
+        "zlib-9": {
+          "bytes": 658905,
+          "ratio_pct": 12.33,
+          "enc_ms": 186.6,
+          "dec_ms": 10.1
+        },
+        "bz2-9": {
+          "bytes": 441186,
+          "ratio_pct": 8.25,
+          "enc_ms": 487.1,
+          "dec_ms": 99.0
+        },
+        "lzma-6": {
+          "bytes": 453260,
+          "ratio_pct": 8.48,
+          "enc_ms": 922.9,
+          "dec_ms": 31.7
+        },
+        "zstd-1": {
+          "bytes": 693317,
+          "ratio_pct": 12.97,
+          "enc_ms": 9.5,
+          "dec_ms": 4.5
+        },
+        "zstd-3": {
+          "bytes": 635299,
+          "ratio_pct": 11.89,
+          "enc_ms": 12.4,
+          "dec_ms": 4.7
+        },
+        "zstd-19": {
+          "bytes": 452941,
+          "ratio_pct": 8.47,
+          "enc_ms": 1546.6,
+          "dec_ms": 4.0
+        },
+        "lz4": {
+          "bytes": 1229418,
+          "ratio_pct": 23.0,
+          "enc_ms": 7.4,
+          "dec_ms": 3.3
+        },
+        "7z-lzma2 (-mx=6)": {
+          "bytes": 484913,
+          "ratio_pct": 9.07,
+          "enc_ms": 542.2,
+          "dec_ms": 35.9
+        },
+        "7z-lzma2 (-mx=9)": {
+          "bytes": 455003,
+          "ratio_pct": 8.51,
+          "enc_ms": 735.4,
+          "dec_ms": 34.0
+        },
+        "FEF-STREAM (6T)": {
+          "bytes": 1290944,
+          "ratio_pct": 24.15,
+          "enc_ms": 65.0,
+          "dec_ms": 38.0,
+          "pipeline": "fef-stream+none"
+        },
+        "FEF-HYPER 256K (6T)": {
+          "bytes": 619471,
+          "ratio_pct": 11.59,
+          "enc_ms": 271.0,
+          "dec_ms": 50.0,
+          "pipeline": "fef-hyper+lpt"
+        },
+        "FEF-HYPER 4MB (6T)": {
+          "bytes": 530395,
+          "ratio_pct": 9.92,
+          "enc_ms": 604.0,
+          "dec_ms": 66.0,
+          "pipeline": "fef-hyper+lpt"
+        }
+      }
+    }
+  }
+}

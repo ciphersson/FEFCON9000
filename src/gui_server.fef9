@@ -1,0 +1,866 @@
+// FEFCON9000 - Cross-Platform Native HTTP/1.1 GUI Server (Pure FEF9)
+// Uses std::net::TcpListener on 127.0.0.1 and launches native app window on Windows/macOS/Linux
+
+fn fc9_http_send_all(fd: i64, status: &str, ctype: &str, body_ptr: ptr, body_len: i64)
+    effects [alloc, net]
+{
+    let mut hdr = String::with_capacity(192)
+    hdr.push_str("HTTP/1.1 ")
+    hdr.push_str(status)
+    hdr.push_str("\r\nContent-Type: ")
+    hdr.push_str(ctype)
+    hdr.push_str("\r\nContent-Length: ")
+    hdr.push_i64(body_len)
+    hdr.push_str("\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n")
+    let _ = net_tcp_write(fd, hdr.data, hdr.len)
+    let mut off: i64 = 0
+    while off < body_len {
+        let mut take = body_len - off
+        if take > 32768 { take = 32768 }
+        let mut n: i64 = 0
+        unsafe {
+            n = net_tcp_write(fd, ptr_add(body_ptr, off), take)
+        }
+        if n <= 0 { break }
+        off += n
+    }
+}
+
+fn fc9_http_read_request(fd: i64, out_method: &mut String, out_path: &mut String, out_body: &mut String) -> bool
+    effects [alloc, net]
+{
+    out_method.clear()
+    out_path.clear()
+    out_body.clear()
+    let mut raw = Fc9Buf::with_capacity(8192)
+    let tmp = alloc_bytes(4096)
+    let mut hdr_end: i64 = -1
+    let mut content_len: i64 = 0
+
+    loop {
+        let n = net_tcp_read(fd, tmp, 4096)
+        if n <= 0 { break }
+        raw.push_bytes(tmp, n)
+        if hdr_end < 0 && raw.len >= 4 {
+            let mut s: &str = ""
+            unsafe { s = str_slice_from_raw(raw.data, raw.len) }
+            let idx = fc9_str_find(s, "\r\n\r\n")
+            if idx >= 0 {
+                hdr_end = idx + 4
+                let mut hdr_s: &str = ""
+                unsafe { hdr_s = str_slice_from_raw(raw.data, hdr_end) }
+                let low = fc9_to_lower_ascii(hdr_s)
+                let cl_idx = fc9_str_find(low.as_str(), "content-length:")
+                if cl_idx >= 0 {
+                    let mut rest: &str = ""
+                    unsafe { rest = str_slice_from_raw(ptr_add(low.data, cl_idx + 15), low.len - (cl_idx + 15)) }
+                    content_len = fc9_parse_i64(rest, 0)
+                }
+            }
+        }
+        if hdr_end >= 0 && raw.len >= hdr_end + content_len {
+            break
+        }
+        if raw.len > 1048576 { break }
+    }
+    unsafe { free_bytes(tmp) }
+    if raw.len <= 0 { return false }
+
+    let mut full_s: &str = ""
+    unsafe { full_s = str_slice_from_raw(raw.data, raw.len) }
+    let sp1 = fc9_str_find(full_s, " ")
+    if sp1 > 0 {
+        *out_method = fc9_str_substr(full_s, 0, sp1)
+        let rest = fc9_str_substr(full_s, sp1 + 1, raw.len)
+        let sp2 = fc9_str_find(rest.as_str(), " ")
+        if sp2 > 0 {
+            let p_full = fc9_str_substr(rest.as_str(), 0, sp2)
+            let q = fc9_str_find(p_full.as_str(), "?")
+            if q >= 0 {
+                *out_path = fc9_str_substr(p_full.as_str(), 0, q)
+            } else {
+                *out_path = p_full
+            }
+        }
+    }
+    if hdr_end >= 0 && raw.len > hdr_end {
+        let mut blen = raw.len - hdr_end
+        if content_len > 0 && content_len < blen { blen = content_len }
+        unsafe { *out_body = String::from(str_slice_from_raw(ptr_add(raw.data, hdr_end), blen)) }
+    }
+    return true
+}
+
+fn fc9_api_browse(body: &str) -> String
+    effects [alloc, env, io]
+{
+    let mut dir = fc9_json_extract_str(body, "dir")
+    if dir.len() == 0 || fc9_str_eq(dir.as_str(), ".") || !is_dir(dir.as_str()) {
+        dir = current_dir()
+    }
+    let parent = fc9_path_dirname(dir.as_str())
+    let mut entries = read_dir(dir.as_str())
+    let mut items_json = String::with_capacity(512)
+    let mut count: i64 = 0
+    loop {
+        let name_opt = entries.pop()
+        let name = match name_opt {
+            Some(s) => s,
+            None => { break },
+        }
+        if fc9_str_eq(name.as_str(), ".") || fc9_str_eq(name.as_str(), "..") {
+            continue
+        }
+        let full = fc9_path_join(dir.as_str(), name.as_str())
+        let is_d = is_dir(full.as_str())
+        if count > 0 { items_json.push_byte(44) }
+        items_json.push_str("{\"name\":\"")
+        items_json.push_str(fc9_json_escape(name.as_str()).as_str())
+        items_json.push_str("\",\"path\":\"")
+        items_json.push_str(fc9_json_escape(full.as_str()).as_str())
+        items_json.push_str("\",\"is_dir\":")
+        items_json.push_bool(is_d)
+        items_json.push_byte(125)
+        count += 1
+        if count >= 200 { break }
+    }
+    let mut res = String::with_capacity(512)
+    res.push_str("{\"ok\":true,\"dir\":\"")
+    res.push_str(fc9_json_escape(dir.as_str()).as_str())
+    res.push_str("\",\"parent\":\"")
+    res.push_str(fc9_json_escape(parent.as_str()).as_str())
+    res.push_str("\",\"items\":[")
+    res.push_str(items_json.as_str())
+    res.push_str("]}")
+    return res
+}
+
+fn fc9_api_hash(body: &str) -> String
+    effects [alloc, io]
+{
+    let path = fc9_json_extract_str(body, "path")
+    let mut buf = Fc9Buf::new()
+    if !fc9_read_entire_file(path.as_str(), &mut buf) {
+        return String::from("{\"ok\":false,\"error\":\"Cannot read file\"}")
+    }
+    let mut res = String::with_capacity(512)
+    res.push_str("{\"ok\":true,\"bytes\":")
+    res.push_i64(buf.len)
+    res.push_str(",\"hashes\":{\"crc32\":\"")
+    res.push_str(fc9_compute_hash_hex(0, buf.data, buf.len).as_str())
+    res.push_str("\",\"xxh64\":\"")
+    res.push_str(fc9_compute_hash_hex(1, buf.data, buf.len).as_str())
+    res.push_str("\",\"sha256\":\"")
+    res.push_str(fc9_compute_hash_hex(2, buf.data, buf.len).as_str())
+    res.push_str("\",\"sha512\":\"")
+    res.push_str(fc9_compute_hash_hex(3, buf.data, buf.len).as_str())
+    res.push_str("\",\"sha3-256\":\"")
+    res.push_str(fc9_compute_hash_hex(4, buf.data, buf.len).as_str())
+    res.push_str("\",\"blake2b-256\":\"")
+    res.push_str(fc9_compute_hash_hex(5, buf.data, buf.len).as_str())
+    res.push_str("\",\"blake3\":\"")
+    res.push_str(fc9_compute_hash_hex(6, buf.data, buf.len).as_str())
+    res.push_str("\"}}")
+    return res
+}
+
+fn fc9_is_safe_win_path(s: &str) -> bool
+    effects [no_alloc]
+{
+    if s.len <= 0 || s.len > 260 { return false }
+    unsafe {
+        for i in 0..s.len {
+            let b = ptr_read_u8(s.ptr, i)
+            let is_alnum = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+            let is_ok_sym = b == 32 || b == 46 || b == 95 || b == 45 || b == 58 || b == 92 || b == 47 || b == 40 || b == 41
+            if !is_alnum && !is_ok_sym { return false }
+        }
+    }
+    return true
+}
+
+fn fc9_is_safe_ext(s: &str) -> bool
+    effects [no_alloc]
+{
+    if s.len < 2 || s.len > 12 { return false }
+    unsafe {
+        if ptr_read_u8(s.ptr, 0) != 46 { return false }
+        for i in 1..s.len {
+            let b = ptr_read_u8(s.ptr, i)
+            let is_alnum = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122)
+            if !is_alnum { return false }
+        }
+    }
+    return true
+}
+
+fn fc9_trim_crlf(s: &str) -> String
+    effects [alloc]
+{
+    let mut start: i64 = 0
+    let mut end: i64 = s.len
+    unsafe {
+        while start < end {
+            let b = ptr_read_u8(s.ptr, start)
+            if b == 13 || b == 10 || b == 32 || b == 9 {
+                start += 1
+            } else {
+                break
+            }
+        }
+        while end > start {
+            let b = ptr_read_u8(s.ptr, end - 1)
+            if b == 13 || b == 10 || b == 32 || b == 9 {
+                end -= 1
+            } else {
+                break
+            }
+        }
+    }
+    if end <= start { return String::new() }
+    return fc9_str_substr(s, start, end)
+}
+
+fn fc9_api_pick(body: &str) -> String
+    effects [alloc, env, io, proc]
+{
+    let mode_s = fc9_json_extract_str(body, "mode")
+    let init_raw = fc9_json_extract_str(body, "initial_dir")
+    let ext_s = fc9_json_extract_str(body, "ext")
+    let os_name = var("OS").unwrap_or(String::new())
+
+    let mut init_d = String::new()
+    if init_raw.len() > 0 {
+        if is_dir(init_raw.as_str()) {
+            init_d = init_raw
+        } else if exists(init_raw.as_str()) {
+            let pd = fc9_path_dirname(init_raw.as_str())
+            if is_dir(pd.as_str()) { init_d = pd }
+        } else {
+            let pd2 = fc9_path_dirname(init_raw.as_str())
+            if pd2.len() > 0 && is_dir(pd2.as_str()) { init_d = pd2 }
+        }
+    }
+    if init_d.len() > 0 && !fc9_is_safe_win_path(init_d.as_str()) {
+        init_d = String::new()
+    }
+
+    if fc9_str_find(os_name.as_str(), "Windows") >= 0 {
+        let mut cmd = String::with_capacity(640)
+        cmd.push_str("powershell -NoProfile -STA -WindowStyle Hidden -Command \"Add-Type -AssemblyName System.Windows.Forms; $f=New-Object System.Windows.Forms.Form; $f.TopMost=$true; ")
+        if fc9_str_eq(mode_s.as_str(), "folder") {
+            cmd.push_str("$d=New-Object System.Windows.Forms.OpenFileDialog; $d.Title='FEFCON9000 - Select Folder'; $d.ValidateNames=$false; $d.CheckFileExists=$false; $d.CheckPathExists=$true; $d.FileName='Select Folder'; ")
+            if init_d.len() > 0 {
+                cmd.push_str("$d.InitialDirectory='")
+                cmd.push_str(init_d.as_str())
+                cmd.push_str("'; ")
+            }
+            cmd.push_str("if($d.ShowDialog($f) -eq [System.Windows.Forms.DialogResult]::OK){ [Console]::Out.Write((Split-Path -Parent $d.FileName)) }\"")
+        } else if fc9_str_eq(mode_s.as_str(), "save") {
+            cmd.push_str("$d=New-Object System.Windows.Forms.SaveFileDialog; $d.Title='FEFCON9000 - Save Archive As'; $d.Filter='FEFCON9000 Archives (*.fefAI;*.feff;*.fefM;*.fefV;*.fefI;*.fefD;*.fefX)|*.fefAI;*.feff;*.fefM;*.fefV;*.fefI;*.fefD;*.fefX|All Files (*.*)|*.*'; ")
+            if fc9_is_safe_ext(ext_s.as_str()) {
+                let ext_no_dot = fc9_str_substr(ext_s.as_str(), 1, ext_s.len() as i64)
+                cmd.push_str("$d.DefaultExt='")
+                cmd.push_str(ext_no_dot.as_str())
+                cmd.push_str("'; ")
+            }
+            if init_d.len() > 0 {
+                cmd.push_str("$d.InitialDirectory='")
+                cmd.push_str(init_d.as_str())
+                cmd.push_str("'; ")
+            }
+            cmd.push_str("if($d.ShowDialog($f) -eq [System.Windows.Forms.DialogResult]::OK){ [Console]::Out.Write($d.FileName) }\"")
+        } else {
+            cmd.push_str("$d=New-Object System.Windows.Forms.OpenFileDialog; $d.Title='FEFCON9000 - Select File'; ")
+            if init_d.len() > 0 {
+                cmd.push_str("$d.InitialDirectory='")
+                cmd.push_str(init_d.as_str())
+                cmd.push_str("'; ")
+            }
+            cmd.push_str("if($d.ShowDialog($f) -eq [System.Windows.Forms.DialogResult]::OK){ [Console]::Out.Write($d.FileName) }\"")
+        }
+
+        let out = run_command(cmd.as_str())
+        if out.exit_code != 0 {
+            return String::from("{\"ok\":false,\"fallback\":true,\"error\":\"Native dialog failed\"}")
+        }
+        let picked = fc9_trim_crlf(out.stdout.as_str())
+        if picked.len() == 0 {
+            return String::from("{\"ok\":true,\"cancelled\":true,\"path\":\"\"}")
+        }
+        let mut res = String::with_capacity(picked.len() + 64)
+        res.push_str("{\"ok\":true,\"cancelled\":false,\"path\":\"")
+        res.push_str(fc9_json_escape(picked.as_str()).as_str())
+        res.push_str("\"}")
+        return res
+    }
+
+    // Non-Windows fallback (uses zenity on Linux / osascript on macOS if available)
+    if fc9_str_eq(mode_s.as_str(), "folder") {
+        let out_m = run_command("which zenity >/dev/null 2>&1 && zenity --file-selection --directory --title='FEFCON9000 - Select Folder' || osascript -e 'POSIX path of (choose folder with prompt \"FEFCON9000 - Select Folder\")' 2>/dev/null")
+        if out_m.exit_code == 0 {
+            let picked = fc9_trim_crlf(out_m.stdout.as_str())
+            if picked.len() > 0 {
+                let mut res = String::with_capacity(picked.len() + 64)
+                res.push_str("{\"ok\":true,\"cancelled\":false,\"path\":\"")
+                res.push_str(fc9_json_escape(picked.as_str()).as_str())
+                res.push_str("\"}")
+                return res
+            }
+        }
+    } else if fc9_str_eq(mode_s.as_str(), "save") {
+        let out_s = run_command("which zenity >/dev/null 2>&1 && zenity --file-selection --save --confirm-overwrite --title='FEFCON9000 - Save Archive As' 2>/dev/null")
+        if out_s.exit_code == 0 {
+            let picked = fc9_trim_crlf(out_s.stdout.as_str())
+            if picked.len() > 0 {
+                let mut res = String::with_capacity(picked.len() + 64)
+                res.push_str("{\"ok\":true,\"cancelled\":false,\"path\":\"")
+                res.push_str(fc9_json_escape(picked.as_str()).as_str())
+                res.push_str("\"}")
+                return res
+            }
+        }
+    } else {
+        let out_f = run_command("which zenity >/dev/null 2>&1 && zenity --file-selection --title='FEFCON9000 - Select File' 2>/dev/null")
+        if out_f.exit_code == 0 {
+            let picked = fc9_trim_crlf(out_f.stdout.as_str())
+            if picked.len() > 0 {
+                let mut res = String::with_capacity(picked.len() + 64)
+                res.push_str("{\"ok\":true,\"cancelled\":false,\"path\":\"")
+                res.push_str(fc9_json_escape(picked.as_str()).as_str())
+                res.push_str("\"}")
+                return res
+            }
+        }
+    }
+    return String::from("{\"ok\":false,\"fallback\":true,\"error\":\"Use built-in browser\"}")
+}
+
+fn fc9_api_open_explorer(body: &str) -> String
+    effects [alloc, env, io, proc]
+{
+    let raw_p = fc9_json_extract_str(body, "path")
+    let path = fc9_trim_crlf(raw_p.as_str())
+    if !fc9_is_safe_win_path(path.as_str()) {
+        return String::from("{\"ok\":false,\"error\":\"Invalid or missing path\"}")
+    }
+    let os_name = var("OS").unwrap_or(String::new())
+    let mut target = String::new()
+    let mut select_file = false
+    if exists(path.as_str()) && !is_dir(path.as_str()) {
+        target = path
+        select_file = true
+    } else if is_dir(path.as_str()) {
+        target = path
+    } else {
+        let parent = fc9_path_dirname(path.as_str())
+        if parent.len() > 0 && is_dir(parent.as_str()) && fc9_is_safe_win_path(parent.as_str()) {
+            target = parent
+        } else {
+            return String::from("{\"ok\":false,\"error\":\"Path does not exist\"}")
+        }
+    }
+
+    if fc9_str_find(os_name.as_str(), "Windows") >= 0 {
+        let mut cmd = String::with_capacity(target.len() + 48)
+        if select_file {
+            cmd.push_str("explorer.exe /select,\"")
+            cmd.push_str(target.as_str())
+            cmd.push_str("\"")
+        } else {
+            cmd.push_str("explorer.exe \"")
+            cmd.push_str(target.as_str())
+            cmd.push_str("\"")
+        }
+        let _ = run_command(cmd.as_str())
+        return String::from("{\"ok\":true}")
+    }
+    let mut cmd_u = String::with_capacity(target.len() + 64)
+    cmd_u.push_str("xdg-open \"")
+    cmd_u.push_str(target.as_str())
+    cmd_u.push_str("\" >/dev/null 2>&1 || open \"")
+    cmd_u.push_str(target.as_str())
+    cmd_u.push_str("\" >/dev/null 2>&1 &")
+    let _ = run_command(cmd_u.as_str())
+    return String::from("{\"ok\":true}")
+}
+
+fn fc9_url_encode(s: &str) -> String
+    effects [alloc]
+{
+    let mut out = String::with_capacity(s.len * 2 + 8)
+    let hex_c: &str = "0123456789ABCDEF"
+    unsafe {
+        for i in 0..s.len {
+            let b = ptr_read_u8(s.ptr, i)
+            let is_safe = (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 45 || b == 95 || b == 46
+            if is_safe {
+                out.push_byte(b)
+            } else {
+                out.push_byte(37)
+                out.push_byte(ptr_read_u8(hex_c.ptr, ((b >> 4) & 15) as i64))
+                out.push_byte(ptr_read_u8(hex_c.ptr, (b & 15) as i64))
+            }
+        }
+    }
+    return out
+}
+
+fn fc9_favicon_svg() -> String
+    effects [alloc]
+{
+    let mut s = String::with_capacity(420)
+    s.push_str("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'>")
+    s.push_str("<rect x='2' y='2' width='60' height='60' rx='14' fill='#050b08' stroke='#00ff88' stroke-width='4'/>")
+    s.push_str("<text x='32' y='43' font-family='Segoe UI,Arial,sans-serif' font-size='30' font-weight='900' fill='#00ff88' text-anchor='middle'>F9</text>")
+    s.push_str("</svg>")
+    return s
+}
+
+fn fc9_load_favicon_ico(out: &mut Fc9Buf) -> bool
+    effects [alloc, env, io]
+{
+    if fc9_read_entire_file("assets\\fefcon9000.ico", out) { return true }
+    if fc9_read_entire_file("assets/fefcon9000.ico", out) { return true }
+    let cli = args()
+    if cli.len() > 0 {
+        let mut exe_p: &str = ""
+        unsafe {
+            let base = ptr_add(cli.data, 0)
+            exe_p = str_slice_from_raw(u64_to_ptr(ptr_read_u64(base, 0)), ptr_read_u64(base, 1) as i64)
+        }
+        let ed = fc9_path_dirname(exe_p)
+        if ed.len() > 0 {
+            let p1 = fc9_path_join(ed.as_str(), "assets\\fefcon9000.ico")
+            if fc9_read_entire_file(p1.as_str(), out) { return true }
+            let p2 = fc9_path_join(ed.as_str(), "assets/fefcon9000.ico")
+            if fc9_read_entire_file(p2.as_str(), out) { return true }
+        }
+    }
+    return false
+}
+
+// Background job progress state for live GUI Telemetry bar
+static mut FC9_JOB_ACTIVE: i64 = 0
+static mut FC9_JOB_PROG_PTR: u64 = 0
+static mut FC9_JOB_RES_PTR: u64 = 0
+static mut FC9_JOB_RES_LEN: i64 = 0
+static mut FC9_JOB_BODY_PTR: u64 = 0
+static mut FC9_JOB_BODY_LEN: i64 = 0
+static mut FC9_JOB_KIND: i64 = 0
+
+fn fc9_bg_job_worker(_unused: i64) -> i64
+    effects [alloc, concurrent, ffi, io, mut_global, rand, time]
+{
+    let mut body = String::new()
+    let mut kind: i64 = 0
+    let mut prog_ptr: ptr = u64_to_ptr(0)
+    unsafe {
+        kind = FC9_JOB_KIND
+        prog_ptr = u64_to_ptr(FC9_JOB_PROG_PTR)
+        if FC9_JOB_BODY_PTR != 0 && FC9_JOB_BODY_LEN > 0 {
+            body = String::from(str_slice_from_raw(u64_to_ptr(FC9_JOB_BODY_PTR), FC9_JOB_BODY_LEN))
+        }
+    }
+    let b = body.as_str()
+    let mut res = String::new()
+    if kind == 1 {
+        let inp = fc9_json_extract_str(b, "input")
+        let outp = fc9_json_extract_str(b, "output")
+        let ext = fc9_json_extract_str(b, "ext")
+        let codec_s = fc9_json_extract_str(b, "codec")
+        let xform_s = fc9_json_extract_str(b, "xform")
+        let cipher_s = fc9_json_extract_str(b, "cipher")
+        let kdf_s = fc9_json_extract_str(b, "kdf")
+        let use_gpu = fc9_json_extract_bool(b, "gpu", false)
+        fc9_gpu_set_enabled(use_gpu)
+        let prof_s = fc9_json_extract_str(b, "profile")
+        let mut opts = fc9_default_opts()
+        let mut type_hint = outp.as_str()
+        if ext.len() > 0 { type_hint = ext.as_str() }
+        opts.container_type = fc9_type_byte_from_ext(type_hint)
+        opts.codec_id = fc9_codec_from_name(codec_s.as_str())
+        opts.xform_id = fc9_xform_from_name(xform_s.as_str())
+        opts.level = fc9_json_extract_i64(b, "level", 7) as i32
+        opts.block_size = fc9_json_extract_i64(b, "block_size", 262144) as i32
+        opts.threads = fc9_json_extract_i64(b, "threads", 4) as i32
+        opts.solid = fc9_json_extract_bool(b, "solid", false)
+        opts.ai_index = fc9_json_extract_bool(b, "ai_index", true)
+        opts.dedup = fc9_json_extract_bool(b, "dedup", false)
+        opts.recovery_pct = fc9_json_extract_i64(b, "recovery_pct", 0) as i32
+        opts.enc_headers = fc9_json_extract_bool(b, "enc_headers", true)
+        opts.split_bytes = fc9_json_extract_i64(b, "split_mb", 0) * 1048576
+        if fc9_str_eq(prof_s.as_str(), "realtime") {
+            opts.codec_id = 7
+            opts.xform_id = 0
+            opts.level = 1
+        } else if fc9_str_eq(prof_s.as_str(), "max") {
+            opts.codec_id = 4
+            opts.level = 8
+        } else if fc9_str_eq(prof_s.as_str(), "ai-rag") {
+            opts.codec_id = 4
+            opts.ai_index = true
+            opts.dedup = true
+            opts.level = 7
+        }
+        opts.password = fc9_json_extract_str(b, "password")
+        opts.dict_path = fc9_json_extract_str(b, "dict")
+        opts.pubkey_hex = fc9_json_extract_str(b, "pubkey")
+        opts.cipher_id = 0
+        if opts.password.len() > 0 || opts.pubkey_hex.len() >= 64 { opts.cipher_id = fc9_cipher_from_name(cipher_s.as_str()) }
+        opts.kdf_id = fc9_kdf_from_name(kdf_s.as_str())
+        let mut inputs: Vec<String> = Vec::<String>::new()
+        inputs.push(inp)
+        res = fc9_create_archive_prog(&inputs, outp.as_str(), &opts, prog_ptr)
+    } else {
+        let arch = fc9_json_extract_str(b, "archive")
+        let odir = fc9_json_extract_str(b, "out_dir")
+        let pw = fc9_json_extract_str(b, "password")
+        let sk = fc9_json_extract_str(b, "seckey")
+        let dp = fc9_json_extract_str(b, "dict")
+        let thr = fc9_json_extract_i64(b, "threads", 4) as i32
+        res = fc9_extract_archive_prog(arch.as_str(), odir.as_str(), pw.as_str(), sk.as_str(), dp.as_str(), thr, false, false, prog_ptr)
+    }
+    unsafe {
+        if FC9_JOB_RES_PTR != 0 {
+            free_bytes(u64_to_ptr(FC9_JOB_RES_PTR))
+        }
+        let rcopy = alloc_bytes(res.len() + 1)
+        fc9_copy_bytes(rcopy, res.data, res.len())
+        ptr_write_u8(rcopy, res.len(), 0)
+        FC9_JOB_RES_PTR = ptr_to_u64(rcopy)
+        FC9_JOB_RES_LEN = res.len()
+        if ptr_to_u64(prog_ptr) != 0 {
+            let tot = ptr_read_u64(prog_ptr, 1)
+            ptr_write_u64(prog_ptr, 0, tot)
+            ptr_write_u64(prog_ptr, 4, 0)
+            ptr_write_u64(prog_ptr, 5, 1)
+        }
+        FC9_JOB_ACTIVE = 0
+    }
+    return 0
+}
+
+fn fc9_start_bg_job(kind: i64, body: &str) -> String
+    effects [alloc, concurrent, mut_global]
+{
+    unsafe {
+        if FC9_JOB_ACTIVE != 0 {
+            return String::from("{\"ok\":false,\"error\":\"Another job is currently running\"}")
+        }
+        if FC9_JOB_PROG_PTR == 0 {
+            let pp = alloc_bytes(64)
+            fc9_zero_bytes(pp, 64)
+            FC9_JOB_PROG_PTR = ptr_to_u64(pp)
+        }
+        let pp = u64_to_ptr(FC9_JOB_PROG_PTR)
+        fc9_zero_bytes(pp, 64)
+        ptr_write_u64(pp, 1, 1)
+        ptr_write_u64(pp, 4, 1)
+        ptr_write_u64(pp, 5, 0)
+        if FC9_JOB_BODY_PTR != 0 {
+            free_bytes(u64_to_ptr(FC9_JOB_BODY_PTR))
+        }
+        let bc = alloc_bytes(body.len + 1)
+        if body.len > 0 { fc9_copy_bytes(bc, body.ptr, body.len) }
+        ptr_write_u8(bc, body.len, 0)
+        FC9_JOB_BODY_PTR = ptr_to_u64(bc)
+        FC9_JOB_BODY_LEN = body.len
+        FC9_JOB_KIND = kind
+        FC9_JOB_RES_LEN = 0
+        FC9_JOB_ACTIVE = 1
+        let _ = thread_spawn(fc9_bg_job_worker, 0)
+    }
+    return String::from("{\"ok\":true,\"started\":true}")
+}
+
+fn fc9_api_progress() -> String
+    effects [alloc, mut_global]
+{
+    let mut done_c: i64 = 0
+    let mut tot_c: i64 = 0
+    let mut done_b: i64 = 0
+    let mut tot_b: i64 = 0
+    let mut active = false
+    let mut finished = false
+    let mut res_s = String::new()
+    unsafe {
+        if FC9_JOB_PROG_PTR != 0 {
+            let pp = u64_to_ptr(FC9_JOB_PROG_PTR)
+            done_c = ptr_read_u64(pp, 0) as i64
+            tot_c = ptr_read_u64(pp, 1) as i64
+            done_b = ptr_read_u64(pp, 2) as i64
+            tot_b = ptr_read_u64(pp, 3) as i64
+            active = ptr_read_u64(pp, 4) != 0
+            finished = ptr_read_u64(pp, 5) != 0
+        }
+        if finished && FC9_JOB_RES_PTR != 0 && FC9_JOB_RES_LEN > 0 {
+            res_s = String::from(str_slice_from_raw(u64_to_ptr(FC9_JOB_RES_PTR), FC9_JOB_RES_LEN))
+        }
+    }
+    let mut pct: f64 = 0.0
+    if finished {
+        pct = 100.0
+    } else if tot_c > 0 {
+        pct = ((done_c as f64) * 100.0) / (tot_c as f64)
+        if pct > 99.0 { pct = 99.0 }
+    }
+    let mut out = String::with_capacity(res_s.len() + 256)
+    out.push_str("{\"ok\":true,\"active\":")
+    out.push_bool(active)
+    out.push_str(",\"finished\":")
+    out.push_bool(finished)
+    out.push_str(",\"done_chunks\":")
+    out.push_i64(done_c)
+    out.push_str(",\"total_chunks\":")
+    out.push_i64(tot_c)
+    out.push_str(",\"done_bytes\":")
+    out.push_i64(done_b)
+    out.push_str(",\"total_bytes\":")
+    out.push_i64(tot_b)
+    out.push_str(",\"pct\":")
+    out.push_str(fc9_format_f64_2dp(pct).as_str())
+    if finished && res_s.len() > 0 {
+        out.push_str(",\"result\":")
+        out.push_str(res_s.as_str())
+    }
+    out.push_str("}")
+    return out
+}
+
+fn fc9_open_browser_app(port: i32)
+    effects [alloc, env, proc]
+{
+    fc9_open_browser_app_ex(port, "")
+}
+
+fn fc9_open_browser_app_ex(port: i32, open_file: &str)
+    effects [alloc, env, proc]
+{
+    let mut url = String::from("http://127.0.0.1:")
+    url.push_i64(port as i64)
+    if open_file.len > 0 {
+        url.push_str("/?open=")
+        url.push_str(fc9_url_encode(open_file).as_str())
+    }
+    let os_name = var("OS").unwrap_or(String::new())
+    if fc9_str_find(os_name.as_str(), "Windows") >= 0 {
+        let mut cmd = String::from("start \"\" msedge --app=")
+        cmd.push_str(url.as_str())
+        let out = run_command(cmd.as_str())
+        if out.exit_code != 0 {
+            let mut cmd2 = String::from("start \"\" ")
+            cmd2.push_str(url.as_str())
+            let _ = run_command(cmd2.as_str())
+        }
+    } else {
+        let mut cmd = String::from("xdg-open ")
+        cmd.push_str(url.as_str())
+        cmd.push_str(" >/dev/null 2>&1 || open ")
+        cmd.push_str(url.as_str())
+        cmd.push_str(" >/dev/null 2>&1 &")
+        let _ = run_command(cmd.as_str())
+    }
+}
+
+pub fn fc9_run_gui_server(port: i32, open_window: bool) -> i32
+    effects [alloc, concurrent, env, ffi, io, mut_global, net, proc, rand, time]
+{
+    return fc9_run_gui_server_ex(port, open_window, "")
+}
+
+pub fn fc9_run_gui_server_ex(port: i32, open_window: bool, open_file: &str) -> i32
+    effects [alloc, concurrent, env, ffi, io, mut_global, net, proc, rand, time]
+{
+    let listener = match TcpListener::bind("127.0.0.1", port) {
+        Ok(l) => l,
+        Err(_) => {
+            println_str("FEFCON9000 GUI: Failed to bind loopback port")
+            return 1
+        },
+    }
+    let actual_port = listener.local_port()
+    print_str("FEFCON9000 GUI running at http://127.0.0.1:")
+    fc9_print_i64_inline(actual_port as i64)
+    println_str(" (http://frankforrester.com | https://github.com/ciphersson/FEF9)")
+
+    if open_window {
+        fc9_open_browser_app_ex(actual_port, open_file)
+    }
+
+    let html = fc9_build_gui_html()
+    let fav_svg = fc9_favicon_svg()
+    let mut fav_ico = Fc9Buf::new()
+    let has_ico = fc9_load_favicon_ico(&mut fav_ico)
+    let mut method = String::new()
+    let mut path = String::new()
+    let mut body = String::new()
+    let mut keep_running = true
+
+    while keep_running {
+        let client_res = listener.accept()
+        let mut client = match client_res {
+            Ok(c) => c,
+            Err(_) => { continue },
+        }
+        let ok = fc9_http_read_request(client.fd, &mut method, &mut path, &mut body)
+        if !ok {
+            client.close()
+            continue
+        }
+        let p = path.as_str()
+        if fc9_str_eq(p, "/") || fc9_str_eq(p, "/index.html") {
+            fc9_http_send_all(client.fd, "200 OK", "text/html; charset=utf-8", html.data, html.len)
+        } else if fc9_str_eq(p, "/favicon.ico") {
+            if has_ico {
+                fc9_http_send_all(client.fd, "200 OK", "image/x-icon", fav_ico.data, fav_ico.len)
+            } else {
+                fc9_http_send_all(client.fd, "200 OK", "image/svg+xml", fav_svg.data, fav_svg.len)
+            }
+        } else if fc9_str_eq(p, "/favicon.svg") {
+            fc9_http_send_all(client.fd, "200 OK", "image/svg+xml", fav_svg.data, fav_svg.len)
+        } else if fc9_str_eq(p, "/api/status") {
+            let gpu_ok = fc9_gpu_init()
+            let gpu_nm = fc9_gpu_name_string()
+            let gpu_cu = fc9_gpu_compute_units()
+            let gpu_en = fc9_gpu_is_enabled()
+            let mut resp = String::with_capacity(320)
+            resp.push_str("{\"ok\":true,\"name\":\"FEFCON9000\",\"version\":\"3.0.0\",\"language\":\"FEF9\",\"author_url\":\"http://frankforrester.com\",\"github_url\":\"https://github.com/ciphersson\",\"fef9_github\":\"https://github.com/ciphersson/FEF9\",\"gpu_available\":")
+            resp.push_bool(gpu_ok)
+            resp.push_str(",\"gpu_enabled\":")
+            resp.push_bool(gpu_en)
+            resp.push_str(",\"gpu_name\":\"")
+            resp.push_str(fc9_json_escape(gpu_nm.as_str()).as_str())
+            resp.push_str("\",\"compute_units\":")
+            resp.push_i64(gpu_cu)
+            resp.push_str("}")
+            fc9_http_send_all(client.fd, "200 OK", "application/json", resp.data, resp.len)
+        } else if fc9_str_eq(p, "/api/gpu-bench") {
+            let resp = fc9_gpu_bench_json()
+            fc9_http_send_all(client.fd, "200 OK", "application/json", resp.data, resp.len)
+        } else if fc9_str_eq(p, "/api/job/compress") {
+            let resp = fc9_start_bg_job(1, body.as_str())
+            fc9_http_send_all(client.fd, "200 OK", "application/json", resp.data, resp.len)
+        } else if fc9_str_eq(p, "/api/job/extract") {
+            let resp = fc9_start_bg_job(2, body.as_str())
+            fc9_http_send_all(client.fd, "200 OK", "application/json", resp.data, resp.len)
+        } else if fc9_str_eq(p, "/api/progress") {
+            let resp = fc9_api_progress()
+            fc9_http_send_all(client.fd, "200 OK", "application/json", resp.data, resp.len)
+        } else if fc9_str_eq(p, "/api/browse") {
+            let resp = fc9_api_browse(body.as_str())
+            fc9_http_send_all(client.fd, "200 OK", "application/json", resp.data, resp.len)
+        } else if fc9_str_eq(p, "/api/pick") {
+            let resp = fc9_api_pick(body.as_str())
+            fc9_http_send_all(client.fd, "200 OK", "application/json", resp.data, resp.len)
+        } else if fc9_str_eq(p, "/api/open-explorer") {
+            let resp = fc9_api_open_explorer(body.as_str())
+            fc9_http_send_all(client.fd, "200 OK", "application/json", resp.data, resp.len)
+        } else if fc9_str_eq(p, "/api/compress") {
+            let inp = fc9_json_extract_str(body.as_str(), "input")
+            let outp = fc9_json_extract_str(body.as_str(), "output")
+            let ext = fc9_json_extract_str(body.as_str(), "ext")
+            let codec_s = fc9_json_extract_str(body.as_str(), "codec")
+            let xform_s = fc9_json_extract_str(body.as_str(), "xform")
+            let cipher_s = fc9_json_extract_str(body.as_str(), "cipher")
+            let kdf_s = fc9_json_extract_str(body.as_str(), "kdf")
+            let mut opts = fc9_default_opts()
+            let mut type_hint = outp.as_str()
+            if ext.len() > 0 { type_hint = ext.as_str() }
+            opts.container_type = fc9_type_byte_from_ext(type_hint)
+            opts.codec_id = fc9_codec_from_name(codec_s.as_str())
+            opts.xform_id = fc9_xform_from_name(xform_s.as_str())
+            opts.level = fc9_json_extract_i64(body.as_str(), "level", 7) as i32
+            opts.block_size = fc9_json_extract_i64(body.as_str(), "block_size", 262144) as i32
+            opts.threads = fc9_json_extract_i64(body.as_str(), "threads", 4) as i32
+            opts.solid = fc9_json_extract_bool(body.as_str(), "solid", false)
+            opts.ai_index = fc9_json_extract_bool(body.as_str(), "ai_index", true)
+            opts.dedup = fc9_json_extract_bool(body.as_str(), "dedup", false)
+            opts.recovery_pct = fc9_json_extract_i64(body.as_str(), "recovery_pct", 0) as i32
+            opts.enc_headers = fc9_json_extract_bool(body.as_str(), "enc_headers", true)
+            fc9_gpu_set_enabled(fc9_json_extract_bool(body.as_str(), "gpu", false))
+            opts.split_bytes = fc9_json_extract_i64(body.as_str(), "split_mb", 0) * 1048576
+            opts.password = fc9_json_extract_str(body.as_str(), "password")
+            opts.dict_path = fc9_json_extract_str(body.as_str(), "dict")
+            opts.pubkey_hex = fc9_json_extract_str(body.as_str(), "pubkey")
+            opts.cipher_id = 0
+            if opts.password.len() > 0 || opts.pubkey_hex.len() >= 64 { opts.cipher_id = fc9_cipher_from_name(cipher_s.as_str()) }
+            opts.kdf_id = fc9_kdf_from_name(kdf_s.as_str())
+            let mut inputs: Vec<String> = Vec::<String>::new()
+            inputs.push(inp)
+            let resp = fc9_create_archive(&inputs, outp.as_str(), &opts)
+            fc9_http_send_all(client.fd, "200 OK", "application/json", resp.data, resp.len)
+        } else if fc9_str_eq(p, "/api/extract") {
+            let arch = fc9_json_extract_str(body.as_str(), "archive")
+            let odir = fc9_json_extract_str(body.as_str(), "out_dir")
+            let pw = fc9_json_extract_str(body.as_str(), "password")
+            let sk = fc9_json_extract_str(body.as_str(), "seckey")
+            let dp = fc9_json_extract_str(body.as_str(), "dict")
+            let thr = fc9_json_extract_i64(body.as_str(), "threads", 4) as i32
+            let resp = fc9_extract_archive_ex(arch.as_str(), odir.as_str(), pw.as_str(), sk.as_str(), dp.as_str(), thr, false, false)
+            fc9_http_send_all(client.fd, "200 OK", "application/json", resp.data, resp.len)
+        } else if fc9_str_eq(p, "/api/test") {
+            let arch = fc9_json_extract_str(body.as_str(), "archive")
+            let pw = fc9_json_extract_str(body.as_str(), "password")
+            let sk = fc9_json_extract_str(body.as_str(), "seckey")
+            let dp = fc9_json_extract_str(body.as_str(), "dict")
+            let resp = fc9_extract_archive_ex(arch.as_str(), "", pw.as_str(), sk.as_str(), dp.as_str(), 4, false, true)
+            fc9_http_send_all(client.fd, "200 OK", "application/json", resp.data, resp.len)
+        } else if fc9_str_eq(p, "/api/list") {
+            let arch = fc9_json_extract_str(body.as_str(), "archive")
+            let pw = fc9_json_extract_str(body.as_str(), "password")
+            let sk = fc9_json_extract_str(body.as_str(), "seckey")
+            let resp = fc9_list_archive_json_ex(arch.as_str(), pw.as_str(), sk.as_str())
+            fc9_http_send_all(client.fd, "200 OK", "application/json", resp.data, resp.len)
+        } else if fc9_str_eq(p, "/api/keygen") {
+            let resp = fc9_x25519_keygen_json()
+            fc9_http_send_all(client.fd, "200 OK", "application/json", resp.data, resp.len)
+        } else if fc9_str_eq(p, "/api/train-dict") {
+            let inp = fc9_json_extract_str(body.as_str(), "input")
+            let outp = fc9_json_extract_str(body.as_str(), "output")
+            let mut inputs: Vec<String> = Vec::<String>::new()
+            inputs.push(inp)
+            let resp = fc9_train_dict(&inputs, outp.as_str())
+            fc9_http_send_all(client.fd, "200 OK", "application/json", resp.data, resp.len)
+        } else if fc9_str_eq(p, "/api/chunk") {
+            let arch = fc9_json_extract_str(body.as_str(), "archive")
+            let cid = fc9_json_extract_i64(body.as_str(), "chunk_id", 0)
+            let pw = fc9_json_extract_str(body.as_str(), "password")
+            let sk = fc9_json_extract_str(body.as_str(), "seckey")
+            let dp = fc9_json_extract_str(body.as_str(), "dict")
+            let resp = fc9_extract_single_chunk_json_ex(arch.as_str(), cid, "", pw.as_str(), sk.as_str(), dp.as_str())
+            fc9_http_send_all(client.fd, "200 OK", "application/json", resp.data, resp.len)
+        } else if fc9_str_eq(p, "/api/search") {
+            let arch = fc9_json_extract_str(body.as_str(), "archive")
+            let q = fc9_json_extract_str(body.as_str(), "query")
+            let pw = fc9_json_extract_str(body.as_str(), "password")
+            let sk = fc9_json_extract_str(body.as_str(), "seckey")
+            let dp = fc9_json_extract_str(body.as_str(), "dict")
+            let resp = fc9_search_archive_json(arch.as_str(), q.as_str(), pw.as_str(), sk.as_str(), dp.as_str())
+            fc9_http_send_all(client.fd, "200 OK", "application/json", resp.data, resp.len)
+        } else if fc9_str_eq(p, "/api/repair") {
+            let arch = fc9_json_extract_str(body.as_str(), "archive")
+            let outp = fc9_json_extract_str(body.as_str(), "output")
+            let resp = fc9_fec_repair_archive(arch.as_str(), outp.as_str())
+            fc9_http_send_all(client.fd, "200 OK", "application/json", resp.data, resp.len)
+        } else if fc9_str_eq(p, "/api/hash") {
+            let resp = fc9_api_hash(body.as_str())
+            fc9_http_send_all(client.fd, "200 OK", "application/json", resp.data, resp.len)
+        } else if fc9_str_eq(p, "/api/selftest") {
+            let resp = fc9_run_selftest(false)
+            fc9_http_send_all(client.fd, "200 OK", "application/json", resp.data, resp.len)
+        } else if fc9_str_eq(p, "/api/benchmark") {
+            let resp = fc9_run_benchmark(false)
+            fc9_http_send_all(client.fd, "200 OK", "application/json", resp.data, resp.len)
+        } else if fc9_str_eq(p, "/api/shutdown") {
+            let resp: &str = "{\"ok\":true,\"shutdown\":true}"
+            fc9_http_send_all(client.fd, "200 OK", "application/json", resp.ptr, resp.len)
+            keep_running = false
+        } else {
+            let resp: &str = "{\"ok\":false,\"error\":\"Not found\"}"
+            fc9_http_send_all(client.fd, "404 Not Found", "application/json", resp.ptr, resp.len)
+        }
+        client.close()
+    }
+    return 0
+}

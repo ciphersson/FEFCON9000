@@ -1,0 +1,798 @@
+// FEFCON9000 v2.0 - Phase 3: Dominant Media Codecs (Pure FEF9)
+//   - Audio (.fefM) "FCA2": 16-bit & 24-bit mono/stereo WAV/PCM
+//     Bijective L-R decorrelation + Order-8 Levinson-Durbin Adaptive LPC (Q12 fixed-point) + Byte-split!
+//   - Image (.fefI) "FCV2": BMP, PPM (P6), and 24-bit TGA
+//     mod-256 SubGreen + Planar + JPEG-LS / LOCO-I MED (Median Edge Detector) predictor!
+//   - Video (.fefV) "FCV2": FCVR raw RGB24 + Y4M (YUV4MPEG2)
+//     8x8 block motion estimation (SAD search [-6..+6]) + motion vectors + compensated residuals!
+// 100% bijective bit-exact reconstruction guaranteed on all inputs.
+
+fn fc9_sign_ext16(u: i32) -> i32
+    effects [no_alloc]
+{
+    let v = u & 0xffff
+    if v >= 32768 { return v - 65536 }
+    return v
+}
+
+fn fc9_sign_ext24(u: i32) -> i32
+    effects [no_alloc]
+{
+    let v = u & 0xffffff
+    if v >= 8388608 { return v - 16777216 }
+    return v
+}
+
+fn fc9_read_u24_le(p: ptr, off: i64) -> i32
+    effects [no_alloc]
+{
+    unsafe {
+        let b0 = ptr_read_u8(p, off) as i32
+        let b1 = ptr_read_u8(p, off + 1) as i32
+        let b2 = ptr_read_u8(p, off + 2) as i32
+        return b0 | (b1 << 8) | (b2 << 16)
+    }
+}
+
+fn fc9_write_u24_le(p: ptr, off: i64, v: i32)
+    effects [no_alloc]
+{
+    unsafe {
+        ptr_write_u8(p, off, (v & 255) as u8)
+        ptr_write_u8(p, off + 1, ((v >> 8) & 255) as u8)
+        ptr_write_u8(p, off + 2, ((v >> 16) & 255) as u8)
+    }
+}
+
+fn fc9_zigzag_enc24(v: i32) -> i32
+    effects [no_alloc]
+{
+    let s = fc9_sign_ext24(v)
+    if s >= 0 { return (s << 1) & 0xffffff }
+    return (((0 - s) << 1) - 1) & 0xffffff
+}
+
+fn fc9_zigzag_dec24(u: i32) -> i32
+    effects [no_alloc]
+{
+    let v = u & 0xffffff
+    if (v & 1) == 0 { return v >> 1 }
+    return 0 - ((v + 1) >> 1)
+}
+
+// Levinson-Durbin recursion computing Q12 fixed-point order-8 LPC coefficients
+fn fc9_compute_lpc8_q12(samples: *mut i32, count: i64, out_q12: *mut i32)
+    effects [no_alloc]
+{
+    let order: i64 = 8
+    unsafe {
+        for k in 0..order { ptr_write_u32(out_q12, k, 0) }
+        if count < 32 { return }
+        // Autocorrelation R[0..order] (sample up to 16384 frames for fast fit)
+        let mut n = count
+        if n > 16384 { n = 16384 }
+        let mut r: f64[9] = [0.0; 9]
+        for lag in 0..9 {
+            let mut acc: f64 = 0.0
+            let lim = n - lag
+            let mut i: i64 = 0
+            while i < lim {
+                let s0 = ptr_read_u32(samples, i) as i32
+                let s1 = ptr_read_u32(samples, i + lag) as i32
+                acc = acc + (s0 as f64) * (s1 as f64)
+                i += 1
+            }
+            r[lag] = acc
+        }
+        if r[0] <= 1.0 { return }
+        // Light lag windowing for numerical stability
+        r[0] = r[0] * 1.0001
+        let mut a: f64[9] = [0.0; 9]
+        let mut a_new: f64[9] = [0.0; 9]
+        let mut c_ld4: i32[4] = [0; 4]
+        let mut err = r[0]
+        for m in 1..9 {
+            let mut num = r[m]
+            for j in 1..m {
+                num = num - a[j] * r[m - j]
+            }
+            let mut k_ref = num / err
+            if k_ref > 0.995 { k_ref = 0.995 }
+            if k_ref < -0.995 { k_ref = -0.995 }
+            a_new[m] = k_ref
+            for j in 1..m {
+                a_new[j] = a[j] - k_ref * a[m - j]
+            }
+            for j in 1..(m + 1) {
+                a[j] = a_new[j]
+            }
+            if m == 4 {
+                for j in 0..4 {
+                    let mut qc4 = (a[j + 1] * 4096.0) as i32
+                    if qc4 > 32767 { qc4 = 32767 }
+                    if qc4 < -32768 { qc4 = -32768 }
+                    c_ld4[j] = qc4
+                }
+            }
+            err = err * (1.0 - k_ref * k_ref)
+            if err <= 1.0 { break }
+        }
+        for j in 0..8 {
+            let q = (a[j + 1] * 4096.0) as i32
+            let mut qc = q
+            if qc > 32767 { qc = 32767 }
+            if qc < -32768 { qc = -32768 }
+            ptr_write_u32(out_q12, j, qc as u32)
+        }
+        // Smart 5-way model selector: compare order-8 LD, order-4 LD, fixed [3,-3,1],
+        // fixed [2,-1], and fixed [1] on the first 4096 frames; keep lowest L1 residual!
+        let mut eval_n = count
+        if eval_n > 4096 { eval_n = 4096 }
+        let mut sad_ld8: i64 = 0
+        let mut sad_ld4: i64 = 0
+        let mut sad_o3: i64 = 0
+        let mut sad_o2: i64 = 0
+        let mut sad_o1: i64 = 0
+        let mut i: i64 = 8
+        while i < eval_n {
+            let cur = (ptr_read_u32(samples, i) as i32) as i64
+            let mut acc_ld8: i64 = 0
+            for k in 0..8 {
+                let sp = (ptr_read_u32(samples, i - 1 - k) as i32) as i64
+                let cf = (ptr_read_u32(out_q12, k) as i32) as i64
+                acc_ld8 += sp * cf
+            }
+            let e_ld8 = cur - ((acc_ld8 + 2048) >> 12)
+            if e_ld8 < 0 { sad_ld8 += 0 - e_ld8 } else { sad_ld8 += e_ld8 }
+
+            let mut acc_ld4: i64 = 0
+            for k in 0..4 {
+                let sp = (ptr_read_u32(samples, i - 1 - k) as i32) as i64
+                acc_ld4 += sp * (c_ld4[k] as i64)
+            }
+            let e_ld4 = cur - ((acc_ld4 + 2048) >> 12)
+            if e_ld4 < 0 { sad_ld4 += 0 - e_ld4 } else { sad_ld4 += e_ld4 }
+
+            let s1 = (ptr_read_u32(samples, i - 1) as i32) as i64
+            let s2 = (ptr_read_u32(samples, i - 2) as i32) as i64
+            let s3 = (ptr_read_u32(samples, i - 3) as i32) as i64
+
+            let e_o3 = cur - (s1 * 3 - s2 * 3 + s3)
+            if e_o3 < 0 { sad_o3 += 0 - e_o3 } else { sad_o3 += e_o3 }
+
+            let e_o2 = cur - (s1 * 2 - s2)
+            if e_o2 < 0 { sad_o2 += 0 - e_o2 } else { sad_o2 += e_o2 }
+
+            let e_o1 = cur - s1
+            if e_o1 < 0 { sad_o1 += 0 - e_o1 } else { sad_o1 += e_o1 }
+            i += 1
+        }
+        let mut best_id: i32 = 0
+        let mut best_sad = sad_ld8
+        if sad_ld4 < best_sad {
+            best_sad = sad_ld4
+            best_id = 1
+        }
+        if sad_o3 < best_sad {
+            best_sad = sad_o3
+            best_id = 2
+        }
+        if sad_o2 < best_sad {
+            best_sad = sad_o2
+            best_id = 3
+        }
+        if sad_o1 < best_sad {
+            best_sad = sad_o1
+            best_id = 4
+        }
+        if best_id == 1 {
+            for k in 0..4 { ptr_write_u32(out_q12, k, c_ld4[k] as u32) }
+            for k in 4..8 { ptr_write_u32(out_q12, k, 0) }
+        } else if best_id == 2 {
+            ptr_write_u32(out_q12, 0, 12288)
+            ptr_write_u32(out_q12, 1, (-12288) as u32)
+            ptr_write_u32(out_q12, 2, 4096)
+            for k in 3..8 { ptr_write_u32(out_q12, k, 0) }
+        } else if best_id == 3 {
+            ptr_write_u32(out_q12, 0, 8192)
+            ptr_write_u32(out_q12, 1, (-4096) as u32)
+            for k in 2..8 { ptr_write_u32(out_q12, k, 0) }
+        } else if best_id == 4 {
+            ptr_write_u32(out_q12, 0, 4096)
+            for k in 1..8 { ptr_write_u32(out_q12, k, 0) }
+        }
+    }
+}
+
+fn fc9_detect_wav_v2(data: ptr, len: i64, out_hdr: &mut i64, out_ch: &mut i32, out_bits: &mut i32) -> bool
+    effects [no_alloc]
+{
+    if len < 44 { return false }
+    unsafe {
+        if ptr_read_u8(data, 0) != 82 || ptr_read_u8(data, 1) != 73 || ptr_read_u8(data, 2) != 70 || ptr_read_u8(data, 3) != 70 {
+            return false
+        }
+        if ptr_read_u8(data, 8) != 87 || ptr_read_u8(data, 9) != 65 || ptr_read_u8(data, 10) != 86 || ptr_read_u8(data, 11) != 69 {
+            return false
+        }
+        let mut pos: i64 = 12
+        let mut ch: i32 = 2
+        let mut bits: i32 = 16
+        while pos + 8 <= len {
+            let c0 = ptr_read_u8(data, pos)
+            let c1 = ptr_read_u8(data, pos + 1)
+            let c2 = ptr_read_u8(data, pos + 2)
+            let c3 = ptr_read_u8(data, pos + 3)
+            let csize = fc9_read_u32_le(data, pos + 4) as i64
+            if c0 == 102 && c1 == 109 && c2 == 116 && c3 == 32 && pos + 24 <= len {
+                let fmt = fc9_read_u16_le(data, pos + 8) as i32
+                ch = fc9_read_u16_le(data, pos + 10) as i32
+                bits = fc9_read_u16_le(data, pos + 22) as i32
+                if fmt != 1 { return false }
+            }
+            if c0 == 100 && c1 == 97 && c2 == 116 && c3 == 97 {
+                *out_hdr = pos + 8
+                *out_ch = ch
+                *out_bits = bits
+                return ((bits == 16 || bits == 24) && (ch == 1 || ch == 2))
+            }
+            let step = csize + (csize & 1)
+            if step < 0 { return false }
+            pos = pos + 8 + step
+        }
+    }
+    return false
+}
+
+// Header "FCA2" (48 bytes):
+//   [0..4]   magic "FCA2" (0x32414346)
+//   [4..8]   hdr_len (u32)
+//   [8..10]  channels (u16: 1 or 2)
+//   [10..12] bits (u16: 16 or 24)
+//   [12..16] frames (u32)
+//   [16..32] ch0 Q12 LPC coeffs (8 x i16 LE)
+//   [32..48] ch1 Q12 LPC coeffs (8 x i16 LE)
+pub fn fc9_xform_audio_v2_fwd(inp: ptr, len: i64, out: &mut Fc9Buf)
+    effects [alloc]
+{
+    out.clear()
+    let mut hdr_len: i64 = 0
+    let mut ch: i32 = 2
+    let mut bits: i32 = 16
+    let is_wav = fc9_detect_wav_v2(inp, len, &mut hdr_len, &mut ch, &mut bits)
+    if !is_wav {
+        hdr_len = 0
+        bits = 16
+        if (len % 4) == 0 { ch = 2 } else { ch = 1 }
+    }
+    let bps = (bits / 8) as i64
+    let frame_bytes = (ch as i64) * bps
+    let pcm_len = len - hdr_len
+    let frames = pcm_len / frame_bytes
+    let rem = pcm_len - frames * frame_bytes
+    let mut mask: i32 = 0xffff
+    if bits == 24 { mask = 0xffffff }
+
+    // Deinterleave & apply bijective decorrelation (d = (r - l) & mask)
+    let mut ch0_sz: i64 = 4
+    if frames > 0 { ch0_sz = frames * 4 }
+    let ch0 = alloc_bytes(ch0_sz) as *mut i32
+    let ch1 = alloc_bytes(ch0_sz) as *mut i32
+    unsafe {
+        for i in 0..frames {
+            let off = hdr_len + i * frame_bytes
+            if bits == 24 {
+                let l = fc9_sign_ext24(fc9_read_u24_le(inp, off))
+                ptr_write_u32(ch0, i, l as u32)
+                if ch == 2 {
+                    let r = fc9_sign_ext24(fc9_read_u24_le(inp, off + 3))
+                    ptr_write_u32(ch1, i, fc9_sign_ext24((r - l) & mask) as u32)
+                }
+            } else {
+                let l = fc9_sign_ext16(fc9_read_u16_le(inp, off) as i32)
+                ptr_write_u32(ch0, i, l as u32)
+                if ch == 2 {
+                    let r = fc9_sign_ext16(fc9_read_u16_le(inp, off + 2) as i32)
+                    ptr_write_u32(ch1, i, fc9_sign_ext16((r - l) & mask) as u32)
+                }
+            }
+        }
+    }
+
+    let mut c0: i32[8] = [0; 8]
+    let mut c1: i32[8] = [0; 8]
+    unsafe {
+        fc9_compute_lpc8_q12(ch0, frames, &mut c0[0])
+        if ch == 2 { fc9_compute_lpc8_q12(ch1, frames, &mut c1[0]) }
+    }
+
+    out.reserve(48 + len)
+    out.push_u32_le(0x32414346)
+    out.push_u32_le(hdr_len as u32)
+    out.push_u16_le(ch as u16)
+    out.push_u16_le(bits as u16)
+    out.push_u32_le(frames as u32)
+    for k in 0..8 { out.push_u16_le((c0[k] & 0xffff) as u16) }
+    for k in 0..8 { out.push_u16_le((c1[k] & 0xffff) as u16) }
+    if hdr_len > 0 { out.push_bytes(inp, hdr_len) }
+
+    let base_out = out.len
+    out.resize_zero(base_out + frames * frame_bytes + rem)
+    unsafe {
+        for c_idx in 0..(ch as i64) {
+            let mut src_ch = ch0
+            if c_idx == 1 { src_ch = ch1 }
+            let plane_base = base_out + c_idx * frames * bps
+            for i in 0..frames {
+                let mut acc: i64 = 0
+                let mut k: i64 = 0
+                while k < 8 {
+                    if i > k {
+                        let s_prev = ptr_read_u32(src_ch, i - 1 - k) as i32
+                        let mut coef: i32 = 0
+                        if c_idx == 0 { coef = c0[k] } else { coef = c1[k] }
+                        acc += (s_prev as i64) * (coef as i64)
+                    }
+                    k += 1
+                }
+                let pred = ((acc + 2048) >> 12) as i32
+                let cur = ptr_read_u32(src_ch, i) as i32
+                let res_raw = (cur - pred) & mask
+                if bits == 24 {
+                    let zz = fc9_zigzag_enc24(res_raw)
+                    ptr_write_u8(out.data, plane_base + i, ((zz >> 16) & 255) as u8)
+                    ptr_write_u8(out.data, plane_base + frames + i, ((zz >> 8) & 255) as u8)
+                    ptr_write_u8(out.data, plane_base + frames * 2 + i, (zz & 255) as u8)
+                } else {
+                    let zz = fc9_zigzag_enc16(res_raw)
+                    ptr_write_u8(out.data, plane_base + i, ((zz >> 8) & 255) as u8)
+                    ptr_write_u8(out.data, plane_base + frames + i, (zz & 255) as u8)
+                }
+            }
+        }
+        for i in 0..rem {
+            ptr_write_u8(out.data, base_out + frames * frame_bytes + i, ptr_read_u8(inp, hdr_len + frames * frame_bytes + i))
+        }
+        free_bytes(ch0 as ptr)
+        free_bytes(ch1 as ptr)
+    }
+}
+
+pub fn fc9_xform_audio_v2_inv(inp: ptr, len: i64, out: &mut Fc9Buf) -> bool
+    effects [alloc]
+{
+    if len < 4 { return false }
+    let magic = fc9_read_u32_le(inp, 0)
+    if magic == 0x4d414346 {
+        return fc9_xform_audio_inv(inp, len, out)
+    }
+    if magic != 0x32414346 || len < 48 { return false }
+    let hdr_len = fc9_read_u32_le(inp, 4) as i64
+    let ch = fc9_read_u16_le(inp, 8) as i32
+    let bits = fc9_read_u16_le(inp, 10) as i32
+    let frames = fc9_read_u32_le(inp, 12) as i64
+    if (ch != 1 && ch != 2) || (bits != 16 && bits != 24) { return false }
+    let bps = (bits / 8) as i64
+    let frame_bytes = (ch as i64) * bps
+    if 48 + hdr_len + frames * frame_bytes > len { return false }
+    let rem = len - (48 + hdr_len + frames * frame_bytes)
+    let mut mask: i32 = 0xffff
+    if bits == 24 { mask = 0xffffff }
+
+    let mut c0: i32[8] = [0; 8]
+    let mut c1: i32[8] = [0; 8]
+    for k in 0..8 {
+        c0[k] = fc9_sign_ext16(fc9_read_u16_le(inp, 16 + k * 2) as i32)
+        c1[k] = fc9_sign_ext16(fc9_read_u16_le(inp, 32 + k * 2) as i32)
+    }
+
+    let mut ch0_sz: i64 = 4
+    if frames > 0 { ch0_sz = frames * 4 }
+    let ch0 = alloc_bytes(ch0_sz) as *mut i32
+    let ch1 = alloc_bytes(ch0_sz) as *mut i32
+    let base_in = 48 + hdr_len
+
+    out.clear()
+    out.resize_zero(hdr_len + frames * frame_bytes + rem)
+    unsafe {
+        if hdr_len > 0 { fc9_copy_bytes(out.data, ptr_add(inp, 48), hdr_len) }
+        for c_idx in 0..(ch as i64) {
+            let mut dst_ch = ch0
+            if c_idx == 1 { dst_ch = ch1 }
+            let plane_base = base_in + c_idx * frames * bps
+            for i in 0..frames {
+                let mut acc: i64 = 0
+                let mut k: i64 = 0
+                while k < 8 {
+                    if i > k {
+                        let s_prev = ptr_read_u32(dst_ch, i - 1 - k) as i32
+                        let mut coef: i32 = 0
+                        if c_idx == 0 { coef = c0[k] } else { coef = c1[k] }
+                        acc += (s_prev as i64) * (coef as i64)
+                    }
+                    k += 1
+                }
+                let pred = ((acc + 2048) >> 12) as i32
+                let mut cur: i32 = 0
+                if bits == 24 {
+                    let b2 = ptr_read_u8(inp, plane_base + i) as i32
+                    let b1 = ptr_read_u8(inp, plane_base + frames + i) as i32
+                    let b0 = ptr_read_u8(inp, plane_base + frames * 2 + i) as i32
+                    let res_s = fc9_zigzag_dec24((b2 << 16) | (b1 << 8) | b0)
+                    cur = fc9_sign_ext24((pred + res_s) & mask)
+                } else {
+                    let b1 = ptr_read_u8(inp, plane_base + i) as u16
+                    let b0 = ptr_read_u8(inp, plane_base + frames + i) as u16
+                    let res_s = fc9_zigzag_dec16((b1 << 8) | b0)
+                    cur = fc9_sign_ext16((pred + res_s) & mask)
+                }
+                ptr_write_u32(dst_ch, i, cur as u32)
+            }
+        }
+        for i in 0..frames {
+            let off = hdr_len + i * frame_bytes
+            let l = ptr_read_u32(ch0, i) as i32
+            if bits == 24 {
+                fc9_write_u24_le(out.data, off, l & mask)
+                if ch == 2 {
+                    let d = ptr_read_u32(ch1, i) as i32
+                    fc9_write_u24_le(out.data, off + 3, (l + d) & mask)
+                }
+            } else {
+                fc9_write_u16_le(out.data, off, (l & mask) as u16)
+                if ch == 2 {
+                    let d = ptr_read_u32(ch1, i) as i32
+                    fc9_write_u16_le(out.data, off + 2, ((l + d) & mask) as u16)
+                }
+            }
+        }
+        for i in 0..rem {
+            ptr_write_u8(out.data, hdr_len + frames * frame_bytes + i, ptr_read_u8(inp, base_in + frames * frame_bytes + i))
+        }
+        free_bytes(ch0 as ptr)
+        free_bytes(ch1 as ptr)
+    }
+    return true
+}
+
+// ============================================================================
+// Image & Video v2 ("FCV2"):
+//   - JPEG-LS / LOCO-I MED (Median Edge Detector) spatial predictor
+//   - Supports FCVR raw RGB24 video, Y4M (YUV4MPEG2), BMP 24b, PPM (P6), TGA 24b
+//   - 8x8 Block Motion Compensation (SAD search [-6..+6]) for multi-frame video!
+// ============================================================================
+fn fc9_med_pred(a: i32, b: i32, c: i32) -> i32
+    effects [no_alloc]
+{
+    let mut mn = a
+    let mut mx = b
+    if b < a {
+        mn = b
+        mx = a
+    }
+    if c >= mx { return mn }
+    if c <= mn { return mx }
+    return a + b - c
+}
+
+fn fc9_detect_image_or_video_v2(data: ptr, len: i64, out_hdr: &mut i64, out_w: &mut i64, out_h: &mut i64, out_frames: &mut i64, out_pad: &mut i64) -> bool
+    effects [no_alloc]
+{
+    if fc9_detect_image_or_video(data, len, out_hdr, out_w, out_h, out_frames, out_pad) {
+        return true
+    }
+    // Check 24-bit uncompressed TGA (image type 2, bpp 24)
+    if len >= 18 {
+        unsafe {
+            let id_len = ptr_read_u8(data, 0) as i64
+            let cmap = ptr_read_u8(data, 1)
+            let itype = ptr_read_u8(data, 2)
+            let w = fc9_read_u16_le(data, 12) as i64
+            let h = fc9_read_u16_le(data, 14) as i64
+            let bpp = ptr_read_u8(data, 16)
+            if cmap == 0 && itype == 2 && bpp == 24 && w > 0 && h > 0 && 18 + id_len + w * h * 3 <= len {
+                *out_hdr = 18 + id_len
+                *out_w = w
+                *out_h = h
+                *out_frames = 1
+                *out_pad = 0
+                return true
+            }
+        }
+    }
+    return false
+}
+
+pub fn fc9_xform_video_v2_fwd(inp: ptr, len: i64, out: &mut Fc9Buf)
+    effects [alloc]
+{
+    let mut hdr_len: i64 = 0
+    let mut w: i64 = 0
+    let mut h: i64 = 0
+    let mut frames: i64 = 1
+    let mut row_pad: i64 = 0
+    let has_geom = fc9_detect_image_or_video_v2(inp, len, &mut hdr_len, &mut w, &mut h, &mut frames, &mut row_pad)
+    if !has_geom {
+        fc9_xform_video_fwd(inp, len, out)
+        return
+    }
+    let plane_sz = w * h
+    let row_stride = w * 3 + row_pad
+    let frame_raw = row_stride * h
+    let total_px_data = frames * frame_raw
+    let rem = len - (hdr_len + total_px_data)
+
+    // Convert frames to planar SubGreen
+    let mut planar = Fc9Buf::with_capacity(frames * plane_sz * 3)
+    planar.resize_zero(frames * plane_sz * 3)
+    let mut pad_buf = Fc9Buf::with_capacity(frames * h * row_pad + 16)
+    unsafe {
+        for f in 0..frames {
+            let f_in = hdr_len + f * frame_raw
+            let f_pl = f * plane_sz * 3
+            for y in 0..h {
+                let r_in = f_in + y * row_stride
+                for x in 0..w {
+                    let c0 = ptr_read_u8(inp, r_in + x * 3) as i32
+                    let c1 = ptr_read_u8(inp, r_in + x * 3 + 1) as i32
+                    let c2 = ptr_read_u8(inp, r_in + x * 3 + 2) as i32
+                    let idx = y * w + x
+                    ptr_write_u8(planar.data, f_pl + idx, c1 as u8)
+                    ptr_write_u8(planar.data, f_pl + plane_sz + idx, ((c0 - c1) & 255) as u8)
+                    ptr_write_u8(planar.data, f_pl + plane_sz * 2 + idx, ((c2 - c1) & 255) as u8)
+                }
+                if row_pad > 0 {
+                    for p in 0..row_pad { pad_buf.push_u8(ptr_read_u8(inp, r_in + w * 3 + p)) }
+                }
+            }
+        }
+    }
+
+    let bx_cnt = (w + 7) / 8
+    let by_cnt = (h + 7) / 8
+    let mv_per_frame = bx_cnt * by_cnt * 2
+    let mut mv_total: i64 = 0
+    if frames > 1 { mv_total = (frames - 1) * mv_per_frame }
+
+    // Header "FCV2" (24 bytes): [magic u32][hdr_len u32][w u32][h u32][frames u16][row_pad u16][mv_total u32]
+    out.clear()
+    out.reserve(24 + mv_total + len)
+    out.push_u32_le(0x32564346)
+    out.push_u32_le(hdr_len as u32)
+    out.push_u32_le(w as u32)
+    out.push_u32_le(h as u32)
+    out.push_u16_le(frames as u16)
+    out.push_u16_le(row_pad as u16)
+    out.push_u32_le(mv_total as u32)
+    if hdr_len > 0 { out.push_bytes(inp, hdr_len) }
+
+    let mv_base = out.len
+    out.push_zeros(mv_total)
+    let base_out = out.len
+    out.resize_zero(base_out + frames * plane_sz * 3)
+
+    unsafe {
+        // Frame 0: JPEG-LS MED spatial prediction per plane
+        for pl in 0..3 {
+            let p_off = pl * plane_sz
+            for y in 0..h {
+                for x in 0..w {
+                    let idx = p_off + y * w + x
+                    let cur = ptr_read_u8(planar.data, idx) as i32
+                    let mut a: i32 = 0
+                    if x > 0 { a = ptr_read_u8(planar.data, idx - 1) as i32 }
+                    let mut b: i32 = 0
+                    if y > 0 { b = ptr_read_u8(planar.data, idx - w) as i32 }
+                    let mut c: i32 = 0
+                    if x > 0 && y > 0 { c = ptr_read_u8(planar.data, idx - w - 1) as i32 }
+                    let pred = fc9_med_pred(a, b, c)
+                    ptr_write_u8(out.data, base_out + idx, ((cur - pred) & 255) as u8)
+                }
+            }
+        }
+        // Frames 1..frames-1: 8x8 Block Motion Compensation (SAD search [-6..+6])!
+        for f in 1..frames {
+            let cur_f = f * plane_sz * 3
+            let prv_f = (f - 1) * plane_sz * 3
+            let mv_f = mv_base + (f - 1) * mv_per_frame
+            for by in 0..by_cnt {
+                for bx in 0..bx_cnt {
+                    let x0 = bx * 8
+                    let y0 = by * 8
+                    let mut bw: i64 = 8
+                    if x0 + bw > w { bw = w - x0 }
+                    let mut bh: i64 = 8
+                    if y0 + bh > h { bh = h - y0 }
+                    // Fast zero-MV check across all 3 planes first!
+                    let mut best_dx: i64 = 0
+                    let mut best_dy: i64 = 0
+                    let mut best_sad: i64 = 0
+                    for pl in 0..3 {
+                        let p_off = pl * plane_sz
+                        for yy in 0..bh {
+                            let r_off = p_off + (y0 + yy) * w + x0
+                            for xx in 0..bw {
+                                let d = (ptr_read_u8(planar.data, cur_f + r_off + xx) as i64) - (ptr_read_u8(planar.data, prv_f + r_off + xx) as i64)
+                                if d < 0 { best_sad += 0 - d } else { best_sad += d }
+                            }
+                        }
+                    }
+                    if best_sad > 24 {
+                        let mut dy: i64 = -6
+                        while dy <= 6 {
+                            let ry0 = y0 + dy
+                            if ry0 >= 0 && ry0 + bh <= h {
+                                let mut dx: i64 = -6
+                                while dx <= 6 {
+                                    let rx0 = x0 + dx
+                                    if (dx != 0 || dy != 0) && rx0 >= 0 && rx0 + bw <= w {
+                                        // Small MV coding penalty so stationary/gradient blocks stay at (0,0)
+                                        let mut sad: i64 = 24
+                                        for pl in 0..3 {
+                                            let p_off = pl * plane_sz
+                                            for yy in 0..bh {
+                                                let cr = p_off + (y0 + yy) * w + x0
+                                                let rr = p_off + (ry0 + yy) * w + rx0
+                                                for xx in 0..bw {
+                                                    let d = (ptr_read_u8(planar.data, cur_f + cr + xx) as i64) - (ptr_read_u8(planar.data, prv_f + rr + xx) as i64)
+                                                    if d < 0 { sad += 0 - d } else { sad += d }
+                                                }
+                                                if sad >= best_sad { break }
+                                            }
+                                            if sad >= best_sad { break }
+                                        }
+                                        if sad < best_sad {
+                                            best_sad = sad
+                                            best_dx = dx
+                                            best_dy = dy
+                                            if best_sad <= 24 { break }
+                                        }
+                                    }
+                                    dx += 1
+                                }
+                            }
+                            if best_sad <= 24 { break }
+                            dy += 1
+                        }
+                    }
+                    let mv_i = mv_f + (by * bx_cnt + bx) * 2
+                    ptr_write_u8(out.data, mv_i, (best_dx + 128) as u8)
+                    ptr_write_u8(out.data, mv_i + 1, (best_dy + 128) as u8)
+                    for pl in 0..3 {
+                        let p_off = pl * plane_sz
+                        for yy in 0..bh {
+                            let cr = p_off + (y0 + yy) * w + x0
+                            let rr = p_off + (y0 + best_dy + yy) * w + (x0 + best_dx)
+                            for xx in 0..bw {
+                                let cv = ptr_read_u8(planar.data, cur_f + cr + xx) as i32
+                                let rv = ptr_read_u8(planar.data, prv_f + rr + xx) as i32
+                                ptr_write_u8(out.data, base_out + cur_f + cr + xx, ((cv - rv) & 255) as u8)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if pad_buf.len > 0 { out.push_bytes(pad_buf.data, pad_buf.len) }
+        if rem > 0 { out.push_bytes(ptr_add(inp, hdr_len + total_px_data), rem) }
+    }
+}
+
+pub fn fc9_xform_video_v2_inv(inp: ptr, len: i64, out: &mut Fc9Buf) -> bool
+    effects [alloc]
+{
+    if len < 4 { return false }
+    let magic = fc9_read_u32_le(inp, 0)
+    if magic == 0x50564346 {
+        return fc9_xform_video_inv(inp, len, out)
+    }
+    if magic != 0x32564346 || len < 24 { return false }
+    let hdr_len = fc9_read_u32_le(inp, 4) as i64
+    let w = fc9_read_u32_le(inp, 8) as i64
+    let h = fc9_read_u32_le(inp, 12) as i64
+    let frames = fc9_read_u16_le(inp, 16) as i64
+    let row_pad = fc9_read_u16_le(inp, 18) as i64
+    let mv_total = fc9_read_u32_le(inp, 20) as i64
+
+    let plane_sz = w * h
+    let total_pl = frames * plane_sz * 3
+    let pad_bytes = frames * h * row_pad
+    let mv_base = 24 + hdr_len
+    let base_pl = mv_base + mv_total
+    if base_pl + total_pl + pad_bytes > len { return false }
+    let rem_off = base_pl + total_pl + pad_bytes
+    let rem = len - rem_off
+    let row_stride = w * 3 + row_pad
+    let frame_raw = row_stride * h
+
+    let bx_cnt = (w + 7) / 8
+    let by_cnt = (h + 7) / 8
+    let mv_per_frame = bx_cnt * by_cnt * 2
+
+    out.clear()
+    out.resize_zero(hdr_len + frames * frame_raw + rem)
+    let mut planar = Fc9Buf::with_capacity(total_pl)
+    planar.resize_zero(total_pl)
+
+    unsafe {
+        if hdr_len > 0 { fc9_copy_bytes(out.data, ptr_add(inp, 24), hdr_len) }
+        // Invert Frame 0 MED
+        for pl in 0..3 {
+            let p_off = pl * plane_sz
+            for y in 0..h {
+                for x in 0..w {
+                    let idx = p_off + y * w + x
+                    let res = ptr_read_u8(inp, base_pl + idx) as i32
+                    let mut a: i32 = 0
+                    if x > 0 { a = ptr_read_u8(planar.data, idx - 1) as i32 }
+                    let mut b: i32 = 0
+                    if y > 0 { b = ptr_read_u8(planar.data, idx - w) as i32 }
+                    let mut c: i32 = 0
+                    if x > 0 && y > 0 { c = ptr_read_u8(planar.data, idx - w - 1) as i32 }
+                    let pred = fc9_med_pred(a, b, c)
+                    ptr_write_u8(planar.data, idx, ((res + pred) & 255) as u8)
+                }
+            }
+        }
+        // Invert Motion-Compensated Frames 1..frames-1
+        for f in 1..frames {
+            let cur_f = f * plane_sz * 3
+            let prv_f = (f - 1) * plane_sz * 3
+            let mv_f = mv_base + (f - 1) * mv_per_frame
+            for by in 0..by_cnt {
+                for bx in 0..bx_cnt {
+                    let x0 = bx * 8
+                    let y0 = by * 8
+                    let mut bw: i64 = 8
+                    if x0 + bw > w { bw = w - x0 }
+                    let mut bh: i64 = 8
+                    if y0 + bh > h { bh = h - y0 }
+                    let mv_i = mv_f + (by * bx_cnt + bx) * 2
+                    let dx = (ptr_read_u8(inp, mv_i) as i64) - 128
+                    let dy = (ptr_read_u8(inp, mv_i + 1) as i64) - 128
+                    for pl in 0..3 {
+                        let p_off = pl * plane_sz
+                        for yy in 0..bh {
+                            let cr = p_off + (y0 + yy) * w + x0
+                            let rr = p_off + (y0 + dy + yy) * w + (x0 + dx)
+                            for xx in 0..bw {
+                                let d = ptr_read_u8(inp, base_pl + cur_f + cr + xx) as i32
+                                let rv = ptr_read_u8(planar.data, prv_f + rr + xx) as i32
+                                ptr_write_u8(planar.data, cur_f + cr + xx, ((rv + d) & 255) as u8)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Re-interleave SubGreen -> RGB24
+        let pad_in = base_pl + total_pl
+        let mut p_cursor: i64 = 0
+        for f in 0..frames {
+            let f_out = hdr_len + f * frame_raw
+            let f_pl = f * plane_sz * 3
+            for y in 0..h {
+                let r_out = f_out + y * row_stride
+                for x in 0..w {
+                    let idx = y * w + x
+                    let g = ptr_read_u8(planar.data, f_pl + idx) as i32
+                    let rg = ptr_read_u8(planar.data, f_pl + plane_sz + idx) as i32
+                    let bg = ptr_read_u8(planar.data, f_pl + plane_sz * 2 + idx) as i32
+                    ptr_write_u8(out.data, r_out + x * 3, ((rg + g) & 255) as u8)
+                    ptr_write_u8(out.data, r_out + x * 3 + 1, g as u8)
+                    ptr_write_u8(out.data, r_out + x * 3 + 2, ((bg + g) & 255) as u8)
+                }
+                if row_pad > 0 {
+                    for p in 0..row_pad {
+                        ptr_write_u8(out.data, r_out + w * 3 + p, ptr_read_u8(inp, pad_in + p_cursor))
+                        p_cursor += 1
+                    }
+                }
+            }
+        }
+        if rem > 0 {
+            fc9_copy_bytes(ptr_add(out.data, hdr_len + frames * frame_raw), ptr_add(inp, rem_off), rem)
+        }
+    }
+    return true
+}

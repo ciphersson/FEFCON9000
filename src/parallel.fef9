@@ -1,0 +1,213 @@
+// FEFCON9000 v2.0 - Multi-Threaded Parallel Chunk Pool (Pure FEF9 std::thread + std::sync)
+// Executes compression+AEAD-seal and AEAD-open+XXH64+decompress concurrently across CPU cores.
+// Each job occupies 16 u64 words (128 bytes) for cache-line friendly lock-free work stealing.
+
+const FC9_JOB_WORDS: i64 = 16
+const FC9_JOB_BYTES: i64 = 128
+
+fn fc9_pool_worker(raw_ctx: i64) -> i64
+    effects [alloc, concurrent, ffi, mut_global]
+{
+    let ctx = u64_to_ptr(raw_ctx as u64)
+    unsafe {
+        let jobs = u64_to_ptr(ptr_read_u64(ctx, 0))
+        let num_jobs = ptr_read_u64(ctx, 1) as i64
+        let next_ptr = ptr_add(ctx, 16)
+        let codec_id = ptr_read_u64(ctx, 3) as i32
+        let xform_id = ptr_read_u64(ctx, 4) as i32
+        let level = ptr_read_u64(ctx, 5) as i32
+        let ctype = ptr_read_u64(ctx, 6) as u8
+        let ext_ptr = u64_to_ptr(ptr_read_u64(ctx, 7))
+        let ext_len = ptr_read_u64(ctx, 8) as i64
+        let encrypted = ptr_read_u64(ctx, 9) != 0
+        let cipher_id = ptr_read_u64(ctx, 10) as i32
+        let key64 = u64_to_ptr(ptr_read_u64(ctx, 11))
+        let mnonce = u64_to_ptr(ptr_read_u64(ctx, 12))
+        let is_decode = ptr_read_u64(ctx, 13) != 0
+        let dict_ptr = u64_to_ptr(ptr_read_u64(ctx, 14))
+        let dict_len = ptr_read_u64(ctx, 15) as i64
+
+        let ext_s = str_slice_from_raw(ext_ptr, ext_len)
+        let prog_ptr = u64_to_ptr(ptr_read_u64(ctx, 16))
+        let mut cnonce: u8[24] = [0; 24]
+        let mut caad: u8[16] = [0; 16]
+        let mut ctag: u8[32] = [0; 32]
+
+        loop {
+            let idx = atomic_add_i64(next_ptr, 1)
+            if idx >= num_jobs { break }
+            let jp = ptr_add(jobs, idx * FC9_JOB_BYTES)
+            let in_ptr = u64_to_ptr(ptr_read_u64(jp, 0))
+            let in_len = ptr_read_u64(jp, 1) as i64
+            let chunk_idx = ptr_read_u64(jp, 6)
+
+            if !is_decode {
+                let mut comp_buf = Fc9Buf::with_capacity(in_len + 64)
+                let used = fc9_compress_block_dict(
+                    in_ptr, in_len, codec_id, xform_id, level, ext_s, ctype,
+                    dict_ptr, dict_len, &mut comp_buf
+                )
+                let xxh = fc9_xxh64(comp_buf.data, comp_buf.len, 0)
+                let comp_sz = comp_buf.len
+                fc9_zero_bytes(&mut ctag[0], 32)
+                if encrypted {
+                    let mut enc_buf = Fc9Buf::with_capacity(comp_sz + 16)
+                    fc9_make_chunk_nonce(mnonce, chunk_idx, &mut cnonce[0])
+                    fc9_make_chunk_aad(chunk_idx, in_len as u32, &mut caad[0])
+                    let _ = fc9_aead_seal(cipher_id, key64, &mut cnonce[0], &mut caad[0], 16, comp_buf.data, comp_sz, &mut enc_buf, &mut ctag[0])
+                    let out_p = enc_buf.data
+                    let out_l = enc_buf.len
+                    enc_buf.cap = 0
+                    enc_buf.len = 0
+                    enc_buf.data = u64_to_ptr(0)
+                    ptr_write_u64(jp, 2, ptr_to_u64(out_p))
+                    ptr_write_u64(jp, 3, out_l as u64)
+                } else {
+                    let out_p = comp_buf.data
+                    let out_l = comp_buf.len
+                    comp_buf.cap = 0
+                    comp_buf.len = 0
+                    comp_buf.data = u64_to_ptr(0)
+                    ptr_write_u64(jp, 2, ptr_to_u64(out_p))
+                    ptr_write_u64(jp, 3, out_l as u64)
+                }
+                ptr_write_u64(jp, 4, used as u64)
+                ptr_write_u64(jp, 5, xxh)
+                ptr_write_u64(jp, 10, comp_sz as u64)
+                fc9_copy_bytes(ptr_add(jp, 96), &mut ctag[0], 32)
+                ptr_write_u64(jp, 7, 1)
+                if ptr_to_u64(prog_ptr) != 0 {
+                    let _ = atomic_add_i64(prog_ptr, 1)
+                    let _ = atomic_add_i64(ptr_add(prog_ptr, 16), in_len)
+                }
+            } else {
+                let comp_sz = ptr_read_u64(jp, 10) as i64
+                let orig_sz = ptr_read_u64(jp, 11) as i64
+                let used = ptr_read_u64(jp, 4) as i32
+                let expected_xxh = ptr_read_u64(jp, 5)
+                let tag_ptr = ptr_add(jp, 96)
+                let mut dec_buf = Fc9Buf::new()
+                let mut comp_ptr: ptr = in_ptr
+                if encrypted {
+                    fc9_make_chunk_nonce(mnonce, chunk_idx, &mut cnonce[0])
+                    fc9_make_chunk_aad(chunk_idx, orig_sz as u32, &mut caad[0])
+                    let aok = fc9_aead_open(cipher_id, key64, &mut cnonce[0], &mut caad[0], 16, in_ptr, comp_sz, tag_ptr, &mut dec_buf)
+                    if !aok {
+                        ptr_write_u64(jp, 7, 0)
+                        continue
+                    }
+                    comp_ptr = dec_buf.data
+                }
+                let got_xxh = fc9_xxh64(comp_ptr, comp_sz, 0)
+                if got_xxh != expected_xxh {
+                    ptr_write_u64(jp, 7, 0)
+                    continue
+                }
+                let mut raw_buf = Fc9Buf::with_capacity(orig_sz + 16)
+                let dok = fc9_decompress_block_dict(comp_ptr, comp_sz, orig_sz, used % 16, used / 16, dict_ptr, dict_len, &mut raw_buf)
+                if !dok {
+                    ptr_write_u64(jp, 7, 0)
+                    continue
+                }
+                let out_p = raw_buf.data
+                let out_l = raw_buf.len
+                raw_buf.cap = 0
+                raw_buf.len = 0
+                raw_buf.data = u64_to_ptr(0)
+                ptr_write_u64(jp, 2, ptr_to_u64(out_p))
+                ptr_write_u64(jp, 3, out_l as u64)
+                ptr_write_u64(jp, 7, 1)
+                if ptr_to_u64(prog_ptr) != 0 {
+                    let _ = atomic_add_i64(prog_ptr, 1)
+                    let _ = atomic_add_i64(ptr_add(prog_ptr, 16), orig_sz)
+                }
+            }
+        }
+    }
+    return 0
+}
+
+pub fn fc9_pool_run_prog(
+    jobs_ptr: ptr,
+    num_jobs: i64,
+    threads: i32,
+    codec_id: i32,
+    xform_id: i32,
+    level: i32,
+    ctype: u8,
+    ext_hint: &str,
+    encrypted: bool,
+    cipher_id: i32,
+    key64: ptr,
+    mnonce: ptr,
+    is_decode: bool,
+    dict_ptr: ptr,
+    dict_len: i64,
+    prog_ptr: ptr
+)
+    effects [alloc, concurrent, ffi, mut_global]
+{
+    if num_jobs <= 0 { return }
+    let mut ctx: u64[18] = [0; 18]
+    ctx[0] = ptr_to_u64(jobs_ptr)
+    ctx[1] = num_jobs as u64
+    ctx[2] = 0
+    ctx[3] = codec_id as u64
+    ctx[4] = xform_id as u64
+    ctx[5] = level as u64
+    ctx[6] = ctype as u64
+    ctx[7] = ptr_to_u64(ext_hint.ptr)
+    ctx[8] = ext_hint.len as u64
+    ctx[9] = 0
+    if encrypted { ctx[9] = 1 }
+    ctx[10] = cipher_id as u64
+    ctx[11] = ptr_to_u64(key64)
+    ctx[12] = ptr_to_u64(mnonce)
+    ctx[13] = 0
+    if is_decode { ctx[13] = 1 }
+    ctx[14] = ptr_to_u64(dict_ptr)
+    ctx[15] = dict_len as u64
+    ctx[16] = ptr_to_u64(prog_ptr)
+    ctx[17] = 0
+
+    let mut ctx_raw: i64 = 0
+    unsafe { ctx_raw = ptr_to_u64(&mut ctx[0]) as i64 }
+    let mut n_thr = threads as i64
+    if n_thr < 1 { n_thr = 1 }
+    if n_thr > 16 { n_thr = 16 }
+    if n_thr > num_jobs { n_thr = num_jobs }
+
+    if n_thr == 1 {
+        let _ = fc9_pool_worker(ctx_raw)
+        return
+    }
+    let mut handles: u64[16] = [0; 16]
+    for t in 0..n_thr {
+        handles[t] = ptr_to_u64(thread_spawn(fc9_pool_worker, ctx_raw))
+    }
+    for t in 0..n_thr {
+        let _ = thread_join(u64_to_ptr(handles[t]))
+    }
+}
+
+pub fn fc9_pool_run(
+    jobs_ptr: ptr,
+    num_jobs: i64,
+    threads: i32,
+    codec_id: i32,
+    xform_id: i32,
+    level: i32,
+    ctype: u8,
+    ext_hint: &str,
+    encrypted: bool,
+    cipher_id: i32,
+    key64: ptr,
+    mnonce: ptr,
+    is_decode: bool,
+    dict_ptr: ptr,
+    dict_len: i64
+)
+    effects [alloc, concurrent, ffi, mut_global]
+{
+    fc9_pool_run_prog(jobs_ptr, num_jobs, threads, codec_id, xform_id, level, ctype, ext_hint, encrypted, cipher_id, key64, mnonce, is_decode, dict_ptr, dict_len, u64_to_ptr(0))
+}

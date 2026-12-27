@@ -1,0 +1,398 @@
+// FEFCON9000 v3.0 - Pure-FEF9 GF(256) Cauchy Reed-Solomon Self-Healing Recovery Record
+// Protects archive payloads [0 .. protected_len) against bit rot, bad sectors, and truncated chunks!
+// Galois Field: GF(2^8) with irreducible polynomial x^8 + x^4 + x^3 + x^2 + 1 (0x11D).
+// Encoding matrix: Cauchy matrix C[i, j] = inv(x_i XOR y_j), where x_i = i, y_j = M + j
+//   (guaranteeing EVERY K x K submatrix of [I_K ; C] is invertible over GF(2^8)!).
+// On-disk record layout (appended immediately after the archive directory trailer):
+//   [magic "F9RS" u32][version u8=1][k u8][m u8][reserved u8]
+//   [protected_len u64 LE][stripe_sz u64 LE]
+//   [data_sha256: k * 32 bytes]
+//   [parity_sha256: m * 32 bytes]
+//   [parity_stripes: m * stripe_sz bytes]
+//   [footer (16 bytes): rec_off u64 LE | rec_len u32 LE | magic "F9RR" u32]
+
+const FC9_FEC_MAGIC: u32 = 0x53523946
+const FC9_FEC_FOOTER_MAGIC: u32 = 0x52523946
+const FC9_FEC_HEADER_SZ: i64 = 24
+const FC9_FEC_FOOTER_SZ: i64 = 16
+
+pub fn fc9_rs_gf256_mul(a_in: u8, b_in: u8) -> u8
+    effects [no_alloc]
+{
+    let mut a = a_in as u32
+    let mut b = b_in as u32
+    let mut p: u32 = 0
+    for _i in 0..8 {
+        if (b & 1) != 0 {
+            p = p ^ a
+        }
+        let hi = a & 0x80
+        a = (a << 1) & 0xff
+        if hi != 0 {
+            a = a ^ 0x1d
+        }
+        b = b >> 1
+    }
+    return p as u8
+}
+
+fn fc9_gf256_pow(base: u8, exp_in: i32) -> u8
+    effects [no_alloc]
+{
+    let mut res: u8 = 1
+    let mut b = base
+    let mut e = exp_in
+    while e > 0 {
+        if (e & 1) != 0 {
+            res = fc9_rs_gf256_mul(res, b)
+        }
+        b = fc9_rs_gf256_mul(b, b)
+        e = e >> 1
+    }
+    return res
+}
+
+pub fn fc9_gf256_inv(a: u8) -> u8
+    effects [no_alloc]
+{
+    if a == 0 { return 0 }
+    return fc9_gf256_pow(a, 254)
+}
+
+fn fc9_fec_cauchy_coeff(parity_row: i64, data_col: i64, m: i64) -> u8
+    effects [no_alloc]
+{
+    // Distinct sets: x_i = parity_row in [0..m), y_j = m + data_col in [m..m+k)
+    let x = parity_row as u8
+    let y = (m + data_col) as u8
+    return fc9_gf256_inv(x ^ y)
+}
+
+// Multiply-accumulate dst[0..len) ^= mul(coeff, src[0..len)) over GF(256)
+fn fc9_gf256_mul_acc(dst: ptr, src: ptr, len: i64, coeff: u8)
+    effects [no_alloc]
+{
+    if coeff == 0 || len <= 0 { return }
+    let mut lut: u8[256] = [0; 256]
+    for v in 0..256 {
+        lut[v] = fc9_rs_gf256_mul(v as u8, coeff)
+    }
+    unsafe {
+        for i in 0..len {
+            let s = ptr_read_u8(src, i) as i64
+            let cur = ptr_read_u8(dst, i)
+            ptr_write_u8(dst, i, cur ^ lut[s])
+        }
+    }
+}
+
+// Invert an n x n matrix over GF(256) via Gauss-Jordan elimination (in-place on mat, writes inv)
+fn fc9_gf256_invert_matrix(mat: ptr, inv: ptr, n: i64) -> bool
+    effects [no_alloc]
+{
+    unsafe {
+        for r in 0..n {
+            for c in 0..n {
+                let mut v: u8 = 0
+                if r == c { v = 1 }
+                ptr_write_u8(inv, r * n + c, v)
+            }
+        }
+        for col in 0..n {
+            let mut piv: i64 = -1
+            for r in col..n {
+                if ptr_read_u8(mat, r * n + col) != 0 {
+                    piv = r
+                    break
+                }
+            }
+            if piv < 0 { return false }
+            if piv != col {
+                for c in 0..n {
+                    let tm = ptr_read_u8(mat, col * n + c)
+                    ptr_write_u8(mat, col * n + c, ptr_read_u8(mat, piv * n + c))
+                    ptr_write_u8(mat, piv * n + c, tm)
+                    let ti = ptr_read_u8(inv, col * n + c)
+                    ptr_write_u8(inv, col * n + c, ptr_read_u8(inv, piv * n + c))
+                    ptr_write_u8(inv, piv * n + c, ti)
+                }
+            }
+            let pv = ptr_read_u8(mat, col * n + col)
+            let p_inv = fc9_gf256_inv(pv)
+            for c in 0..n {
+                ptr_write_u8(mat, col * n + c, fc9_rs_gf256_mul(ptr_read_u8(mat, col * n + c), p_inv))
+                ptr_write_u8(inv, col * n + c, fc9_rs_gf256_mul(ptr_read_u8(inv, col * n + c), p_inv))
+            }
+            for r in 0..n {
+                if r == col { continue }
+                let factor = ptr_read_u8(mat, r * n + col)
+                if factor == 0 { continue }
+                for c in 0..n {
+                    let mv = ptr_read_u8(mat, r * n + c) ^ fc9_rs_gf256_mul(factor, ptr_read_u8(mat, col * n + c))
+                    ptr_write_u8(mat, r * n + c, mv)
+                    let iv = ptr_read_u8(inv, r * n + c) ^ fc9_rs_gf256_mul(factor, ptr_read_u8(inv, col * n + c))
+                    ptr_write_u8(inv, r * n + c, iv)
+                }
+            }
+        }
+    }
+    return true
+}
+
+// Build a complete GF(256) Cauchy Reed-Solomon recovery record (with trailing 16-byte footer)
+pub fn fc9_fec_build_record(arch_data: ptr, protected_len: i64, parity_pct: i32, rec_file_offset: i64, out_rec: &mut Fc9Buf)
+    effects [alloc]
+{
+    out_rec.clear()
+    if protected_len <= 0 || parity_pct <= 0 { return }
+
+    let k: i64 = 16
+    let mut m: i64 = ((k * (parity_pct as i64)) + 99) / 100
+    if m < 2 { m = 2 }
+    if m > 32 { m = 32 }
+
+    let mut stripe_sz = (protected_len + k - 1) / k
+    if stripe_sz < 64 { stripe_sz = 64 }
+
+    let total_rec_sz = FC9_FEC_HEADER_SZ + (k + m) * 32 + m * stripe_sz + FC9_FEC_FOOTER_SZ
+    out_rec.reserve(total_rec_sz)
+    out_rec.push_u32_le(FC9_FEC_MAGIC)
+    out_rec.push_u8(1)
+    out_rec.push_u8(k as u8)
+    out_rec.push_u8(m as u8)
+    out_rec.push_u8(0)
+    out_rec.push_u64_le(protected_len as u64)
+    out_rec.push_u64_le(stripe_sz as u64)
+
+    let data_sha_off = out_rec.len
+    out_rec.push_zeros(k * 32)
+    let parity_sha_off = out_rec.len
+    out_rec.push_zeros(m * 32)
+    let parity_off = out_rec.len
+    out_rec.push_zeros(m * stripe_sz)
+
+    // Padded temporary stripe for tail and SHA-256 consistency
+    let tmp_s = alloc_bytes(stripe_sz)
+    unsafe {
+        for j in 0..k {
+            fc9_zero_bytes(tmp_s, stripe_sz)
+            let s_start = j * stripe_sz
+            let mut take: i64 = 0
+            if s_start < protected_len {
+                take = protected_len - s_start
+                if take > stripe_sz { take = stripe_sz }
+                fc9_copy_bytes(tmp_s, ptr_add(arch_data, s_start), take)
+            }
+            fc9_sha256(tmp_s, stripe_sz, ptr_add(out_rec.data, data_sha_off + j * 32))
+            for i in 0..m {
+                let coeff = fc9_fec_cauchy_coeff(i, j, m)
+                fc9_gf256_mul_acc(ptr_add(out_rec.data, parity_off + i * stripe_sz), tmp_s, stripe_sz, coeff)
+            }
+        }
+        for i in 0..m {
+            fc9_sha256(ptr_add(out_rec.data, parity_off + i * stripe_sz), stripe_sz, ptr_add(out_rec.data, parity_sha_off + i * 32))
+        }
+        free_bytes(tmp_s)
+    }
+
+    let rec_len_no_footer = out_rec.len as u32
+    out_rec.push_u64_le(rec_file_offset as u64)
+    out_rec.push_u32_le(rec_len_no_footer)
+    out_rec.push_u32_le(FC9_FEC_FOOTER_MAGIC)
+}
+
+// Verify & repair a corrupted archive in-place (or to out_path) using its GF(256) RS recovery record
+pub fn fc9_fec_repair_archive(arch_path: &str, out_path: &str) -> String
+    effects [alloc, io]
+{
+    let mut arch = Fc9Buf::new()
+    if !fc9_read_entire_file(arch_path, &mut arch) {
+        return String::from("{\"ok\":false,\"error\":\"Cannot read archive\"}")
+    }
+    if arch.len < FC9_FEC_HEADER_SZ + FC9_FEC_FOOTER_SZ {
+        return String::from("{\"ok\":false,\"error\":\"Archive too small or has no recovery record\"}")
+    }
+    let foot_off = arch.len - FC9_FEC_FOOTER_SZ
+    let f_magic = fc9_read_u32_le(arch.data, foot_off + 12)
+    if f_magic != FC9_FEC_FOOTER_MAGIC {
+        return String::from("{\"ok\":false,\"error\":\"No FEFCON9000 recovery record found (create with --recovery=10)\"}")
+    }
+    let rec_off = fc9_read_u64_le(arch.data, foot_off) as i64
+    let rec_len = fc9_read_u32_le(arch.data, foot_off + 8) as i64
+    if rec_off < 0 || rec_len < FC9_FEC_HEADER_SZ || rec_off + rec_len != foot_off {
+        return String::from("{\"ok\":false,\"error\":\"Recovery record footer bounds corrupted\"}")
+    }
+    if fc9_read_u32_le(arch.data, rec_off) != FC9_FEC_MAGIC {
+        return String::from("{\"ok\":false,\"error\":\"Recovery record header magic corrupted\"}")
+    }
+
+    let mut k: i64 = 0
+    let mut m: i64 = 0
+    unsafe {
+        k = ptr_read_u8(arch.data, rec_off + 5) as i64
+        m = ptr_read_u8(arch.data, rec_off + 6) as i64
+    }
+    let protected_len = fc9_read_u64_le(arch.data, rec_off + 8) as i64
+    let stripe_sz = fc9_read_u64_le(arch.data, rec_off + 16) as i64
+    if k <= 0 || k > 64 || m <= 0 || m > 64 || protected_len > rec_off || stripe_sz <= 0 {
+        return String::from("{\"ok\":false,\"error\":\"Invalid recovery record geometry\"}")
+    }
+    let data_sha_off = rec_off + FC9_FEC_HEADER_SZ
+    let parity_sha_off = data_sha_off + k * 32
+    let parity_off = parity_sha_off + m * 32
+    if parity_off + m * stripe_sz != foot_off {
+        return String::from("{\"ok\":false,\"error\":\"Recovery record size mismatch\"}")
+    }
+
+    let total_rows = k + m
+    let mut good_rows: Vec<i64> = Vec::<i64>::new()
+    let mut bad_data: Vec<i64> = Vec::<i64>::new()
+    let mut bad_parity: i64 = 0
+    let mut sha_tmp: u8[32] = [0; 32]
+    let tmp_s = alloc_bytes(stripe_sz)
+
+    unsafe {
+        // Check all k data stripes
+        for j in 0..k {
+            fc9_zero_bytes(tmp_s, stripe_sz)
+            let s_start = j * stripe_sz
+            if s_start < protected_len {
+                let mut take = protected_len - s_start
+                if take > stripe_sz { take = stripe_sz }
+                fc9_copy_bytes(tmp_s, ptr_add(arch.data, s_start), take)
+            }
+            fc9_sha256(tmp_s, stripe_sz, &mut sha_tmp[0])
+            if ct_eq(&mut sha_tmp[0], ptr_add(arch.data, data_sha_off + j * 32), 32) {
+                good_rows.push(j)
+            } else {
+                bad_data.push(j)
+            }
+        }
+        // Check all m parity stripes
+        for i in 0..m {
+            let p_ptr = ptr_add(arch.data, parity_off + i * stripe_sz)
+            fc9_sha256(p_ptr, stripe_sz, &mut sha_tmp[0])
+            if ct_eq(&mut sha_tmp[0], ptr_add(arch.data, parity_sha_off + i * 32), 32) {
+                good_rows.push(k + i)
+            } else {
+                bad_parity += 1
+            }
+        }
+    }
+
+    let n_bad_data = bad_data.len()
+    let n_bad_total = n_bad_data + bad_parity
+
+    if n_bad_data == 0 {
+        unsafe { free_bytes(tmp_s) }
+        let mut r_ok = String::with_capacity(256)
+        r_ok.push_str("{\"ok\":true,\"repaired\":false,\"corrupted_stripes\":")
+        r_ok.push_i64(n_bad_total)
+        r_ok.push_str(",\"repaired_stripes\":0,\"max_recoverable\":")
+        r_ok.push_i64(m)
+        r_ok.push_str(",\"message\":\"All data stripes verified intact\"}")
+        return r_ok
+    }
+    if good_rows.len() < k {
+        unsafe { free_bytes(tmp_s) }
+        let mut r_err = String::with_capacity(256)
+        r_err.push_str("{\"ok\":false,\"corrupted_stripes\":")
+        r_err.push_i64(n_bad_total)
+        r_err.push_str(",\"max_recoverable\":")
+        r_err.push_i64(m)
+        r_err.push_str(",\"error\":\"Too many damaged stripes to recover\"}")
+        return r_err
+    }
+
+    // Build k x k submatrix A from the first k valid rows of [I_k ; C]
+    let mat = alloc_bytes(k * k)
+    let inv = alloc_bytes(k * k)
+    unsafe {
+        fc9_zero_bytes(mat, k * k)
+        for r in 0..k {
+            let row_id = good_rows.get(r).unwrap_or(0)
+            if row_id < k {
+                ptr_write_u8(mat, r * k + row_id, 1)
+            } else {
+                let pi = row_id - k
+                for c in 0..k {
+                    ptr_write_u8(mat, r * k + c, fc9_fec_cauchy_coeff(pi, c, m))
+                }
+            }
+        }
+    }
+
+    if !fc9_gf256_invert_matrix(mat, inv, k) {
+        unsafe {
+            free_bytes(mat)
+            free_bytes(inv)
+            free_bytes(tmp_s)
+        }
+        return String::from("{\"ok\":false,\"error\":\"GF(256) decoding matrix inversion failed\"}")
+    }
+
+    // Reconstruct each damaged data stripe d_j = sum_r inv[j, r] * row_bytes[good_rows[r]]
+    let mut rec_ok = true
+    unsafe {
+        for bi in 0..n_bad_data {
+            let dj = bad_data.get(bi).unwrap_or(0)
+            fc9_zero_bytes(tmp_s, stripe_sz)
+            for r in 0..k {
+                let coeff = ptr_read_u8(inv, dj * k + r)
+                if coeff == 0 { continue }
+                let row_id = good_rows.get(r).unwrap_or(0)
+                if row_id < k {
+                    let s_start = row_id * stripe_sz
+                    let mut take: i64 = 0
+                    if s_start < protected_len {
+                        take = protected_len - s_start
+                        if take > stripe_sz { take = stripe_sz }
+                        fc9_gf256_mul_acc(tmp_s, ptr_add(arch.data, s_start), take, coeff)
+                    }
+                } else {
+                    let pi = row_id - k
+                    fc9_gf256_mul_acc(tmp_s, ptr_add(arch.data, parity_off + pi * stripe_sz), stripe_sz, coeff)
+                }
+            }
+            // Verify reconstructed stripe against its stored SHA-256!
+            fc9_sha256(tmp_s, stripe_sz, &mut sha_tmp[0])
+            if !ct_eq(&mut sha_tmp[0], ptr_add(arch.data, data_sha_off + dj * 32), 32) {
+                rec_ok = false
+                break
+            }
+            let s_start = dj * stripe_sz
+            if s_start < protected_len {
+                let mut take = protected_len - s_start
+                if take > stripe_sz { take = stripe_sz }
+                fc9_copy_bytes(ptr_add(arch.data, s_start), tmp_s, take)
+            }
+        }
+        free_bytes(mat)
+        free_bytes(inv)
+        free_bytes(tmp_s)
+    }
+
+    if !rec_ok {
+        return String::from("{\"ok\":false,\"error\":\"Reconstructed stripe failed SHA-256 check\"}")
+    }
+
+    let mut dst_path = String::from(arch_path)
+    if out_path.len > 0 && !fc9_str_eq(out_path, ".") {
+        dst_path = String::from(out_path)
+    }
+    if !fc9_write_entire_file(dst_path.as_str(), arch.data, arch.len) {
+        return String::from("{\"ok\":false,\"error\":\"Failed to write repaired archive\"}")
+    }
+
+    let mut r_done = String::with_capacity(256)
+    r_done.push_str("{\"ok\":true,\"repaired\":true,\"output\":\"")
+    r_done.push_str(fc9_json_escape(dst_path.as_str()).as_str())
+    r_done.push_str("\",\"corrupted_stripes\":")
+    r_done.push_i64(n_bad_total)
+    r_done.push_str(",\"repaired_stripes\":")
+    r_done.push_i64(n_bad_data)
+    r_done.push_str(",\"max_recoverable\":")
+    r_done.push_i64(m)
+    r_done.push_str(",\"sha256_verified\":true}")
+    return r_done
+}

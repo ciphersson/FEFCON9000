@@ -1,0 +1,438 @@
+// FEFCON9000 v2.0 - Phase 4: Pure-FEF9 RFC 7748 X25519 Public-Key Key Exchange
+// Exact Curve25519 Montgomery ladder over GF(2^255 - 19) using 5x51-bit limbs + native u128.
+// Supports public-key authenticated archive encryption (--pubkey / --seckey / keygen).
+// Zero extern "C", zero conflicts with std::crypto.
+
+fn fc9_fe_add(out: *mut u64, a: *mut u64, b: *mut u64)
+    effects [no_alloc]
+{
+    unsafe {
+        for i in 0..5 {
+            ptr_write_u64(out, i, ptr_read_u64(a, i) + ptr_read_u64(b, i))
+        }
+    }
+}
+
+fn fc9_fe_sub(out: *mut u64, a: *mut u64, b: *mut u64)
+    effects [no_alloc]
+{
+    // Add 2*p bias so subtraction never underflows (p = 2^255 - 19)
+    let p0: u64 = 0xfffffffffffda
+    let p1234: u64 = 0xffffffffffffe
+    unsafe {
+        ptr_write_u64(out, 0, ptr_read_u64(a, 0) + p0 - ptr_read_u64(b, 0))
+        ptr_write_u64(out, 1, ptr_read_u64(a, 1) + p1234 - ptr_read_u64(b, 1))
+        ptr_write_u64(out, 2, ptr_read_u64(a, 2) + p1234 - ptr_read_u64(b, 2))
+        ptr_write_u64(out, 3, ptr_read_u64(a, 3) + p1234 - ptr_read_u64(b, 3))
+        ptr_write_u64(out, 4, ptr_read_u64(a, 4) + p1234 - ptr_read_u64(b, 4))
+    }
+}
+
+fn fc9_fe_mul(out: *mut u64, a: *mut u64, b: *mut u64)
+    effects [no_alloc]
+{
+    let m51: u128 = 0x7ffffffffffffu128
+    unsafe {
+        let a0 = ptr_read_u64(a, 0) as u128
+        let a1 = ptr_read_u64(a, 1) as u128
+        let a2 = ptr_read_u64(a, 2) as u128
+        let a3 = ptr_read_u64(a, 3) as u128
+        let a4 = ptr_read_u64(a, 4) as u128
+        let b0 = ptr_read_u64(b, 0) as u128
+        let b1 = ptr_read_u64(b, 1) as u128
+        let b2 = ptr_read_u64(b, 2) as u128
+        let b3 = ptr_read_u64(b, 3) as u128
+        let b4 = ptr_read_u64(b, 4) as u128
+
+        let b1_19 = b1 * 19u128
+        let b2_19 = b2 * 19u128
+        let b3_19 = b3 * 19u128
+        let b4_19 = b4 * 19u128
+
+        let mut t0 = a0 * b0 + a1 * b4_19 + a2 * b3_19 + a3 * b2_19 + a4 * b1_19
+        let mut t1 = a0 * b1 + a1 * b0 + a2 * b4_19 + a3 * b3_19 + a4 * b2_19
+        let mut t2 = a0 * b2 + a1 * b1 + a2 * b0 + a3 * b4_19 + a4 * b3_19
+        let mut t3 = a0 * b3 + a1 * b2 + a2 * b1 + a3 * b0 + a4 * b4_19
+        let mut t4 = a0 * b4 + a1 * b3 + a2 * b2 + a3 * b1 + a4 * b0
+
+        let mut r0 = t0 & m51
+        t1 += t0 >> 51u128
+        let mut r1 = t1 & m51
+        t2 += t1 >> 51u128
+        let mut r2 = t2 & m51
+        t3 += t2 >> 51u128
+        let mut r3 = t3 & m51
+        t4 += t3 >> 51u128
+        let mut r4 = t4 & m51
+        r0 += (t4 >> 51u128) * 19u128
+        r1 += r0 >> 51u128
+        r0 = r0 & m51
+
+        ptr_write_u64(out, 0, r0 as u64)
+        ptr_write_u64(out, 1, r1 as u64)
+        ptr_write_u64(out, 2, r2 as u64)
+        ptr_write_u64(out, 3, r3 as u64)
+        ptr_write_u64(out, 4, r4 as u64)
+    }
+}
+
+fn fc9_fe_sq(out: *mut u64, a: *mut u64)
+    effects [no_alloc]
+{
+    let mut b: u64[5] = [0; 5]
+    unsafe {
+        fc9_fe_copy(&mut b[0], a)
+        fc9_fe_mul(out, a, &mut b[0])
+    }
+}
+
+fn fc9_fe_sq_self(x: *mut u64)
+    effects [no_alloc]
+{
+    let mut a: u64[5] = [0; 5]
+    unsafe {
+        fc9_fe_copy(&mut a[0], x)
+        fc9_fe_sq(x, &mut a[0])
+    }
+}
+
+fn fc9_fe_mul_into(out: *mut u64, b: *mut u64)
+    effects [no_alloc]
+{
+    let mut a: u64[5] = [0; 5]
+    unsafe {
+        fc9_fe_copy(&mut a[0], out)
+        fc9_fe_mul(out, &mut a[0], b)
+    }
+}
+
+fn fc9_fe_mul_into_r(a: *mut u64, out: *mut u64)
+    effects [no_alloc]
+{
+    let mut b: u64[5] = [0; 5]
+    unsafe {
+        fc9_fe_copy(&mut b[0], out)
+        fc9_fe_mul(out, a, &mut b[0])
+    }
+}
+
+fn fc9_fe_add_into_r(a: *mut u64, out: *mut u64)
+    effects [no_alloc]
+{
+    let mut b: u64[5] = [0; 5]
+    unsafe {
+        fc9_fe_copy(&mut b[0], out)
+        fc9_fe_add(out, a, &mut b[0])
+    }
+}
+
+fn fc9_fe_mul121666(out: *mut u64, a: *mut u64)
+    effects [no_alloc]
+{
+    let m51: u128 = 0x7ffffffffffffu128
+    let c: u128 = 121665u128
+    unsafe {
+        let mut t0 = (ptr_read_u64(a, 0) as u128) * c
+        let mut t1 = (ptr_read_u64(a, 1) as u128) * c
+        let mut t2 = (ptr_read_u64(a, 2) as u128) * c
+        let mut t3 = (ptr_read_u64(a, 3) as u128) * c
+        let mut t4 = (ptr_read_u64(a, 4) as u128) * c
+        let mut r0 = t0 & m51
+        t1 += t0 >> 51u128
+        let mut r1 = t1 & m51
+        t2 += t1 >> 51u128
+        let mut r2 = t2 & m51
+        t3 += t2 >> 51u128
+        let mut r3 = t3 & m51
+        t4 += t3 >> 51u128
+        let mut r4 = t4 & m51
+        r0 += (t4 >> 51u128) * 19u128
+        r1 += r0 >> 51u128
+        r0 = r0 & m51
+        ptr_write_u64(out, 0, r0 as u64)
+        ptr_write_u64(out, 1, r1 as u64)
+        ptr_write_u64(out, 2, r2 as u64)
+        ptr_write_u64(out, 3, r3 as u64)
+        ptr_write_u64(out, 4, r4 as u64)
+    }
+}
+
+fn fc9_fe_cswap(swap: u64, x: *mut u64, y: *mut u64)
+    effects [no_alloc]
+{
+    let mask = (0 as u64) - swap
+    unsafe {
+        for i in 0..5 {
+            let a = ptr_read_u64(x, i)
+            let b = ptr_read_u64(y, i)
+            let t = mask & (a ^ b)
+            ptr_write_u64(x, i, a ^ t)
+            ptr_write_u64(y, i, b ^ t)
+        }
+    }
+}
+
+fn fc9_fe_copy(dst: *mut u64, src: *mut u64)
+    effects [no_alloc]
+{
+    unsafe {
+        for i in 0..5 { ptr_write_u64(dst, i, ptr_read_u64(src, i)) }
+    }
+}
+
+fn fc9_fe_from_bytes(out: *mut u64, s32: ptr)
+    effects [no_alloc]
+{
+    let m51: u64 = 0x7ffffffffffff
+    let l0 = fc9_read_u64_le(s32, 0)
+    let l1 = fc9_read_u64_le(s32, 6)
+    let l2 = fc9_read_u64_le(s32, 12)
+    let l3 = fc9_read_u64_le(s32, 19)
+    let l4 = fc9_read_u64_le(s32, 24)
+    unsafe {
+        ptr_write_u64(out, 0, l0 & m51)
+        ptr_write_u64(out, 1, (l1 >> 3) & m51)
+        ptr_write_u64(out, 2, (l2 >> 6) & m51)
+        ptr_write_u64(out, 3, (l3 >> 1) & m51)
+        ptr_write_u64(out, 4, (l4 >> 12) & m51)
+    }
+}
+
+fn fc9_fe_to_bytes(out32: ptr, x: *mut u64)
+    effects [no_alloc]
+{
+    let m51: u64 = 0x7ffffffffffff
+    unsafe {
+        let mut h0 = ptr_read_u64(x, 0)
+        let mut h1 = ptr_read_u64(x, 1)
+        let mut h2 = ptr_read_u64(x, 2)
+        let mut h3 = ptr_read_u64(x, 3)
+        let mut h4 = ptr_read_u64(x, 4)
+
+        // Full canonical reduction modulo p = 2^255 - 19
+        h1 += h0 >> 51
+        h0 = h0 & m51
+        h2 += h1 >> 51
+        h1 = h1 & m51
+        h3 += h2 >> 51
+        h2 = h2 & m51
+        h4 += h3 >> 51
+        h3 = h3 & m51
+        h0 += (h4 >> 51) * 19
+        h4 = h4 & m51
+        h1 += h0 >> 51
+        h0 = h0 & m51
+        h2 += h1 >> 51
+        h1 = h1 & m51
+        h3 += h2 >> 51
+        h2 = h2 & m51
+        h4 += h3 >> 51
+        h3 = h3 & m51
+
+        // Conditional subtract p if h >= p
+        let mut q = (h0 + 19) >> 51
+        q = (h1 + q) >> 51
+        q = (h2 + q) >> 51
+        q = (h3 + q) >> 51
+        q = (h4 + q) >> 51
+        h0 += 19 * q
+        h1 += h0 >> 51
+        h0 = h0 & m51
+        h2 += h1 >> 51
+        h1 = h1 & m51
+        h3 += h2 >> 51
+        h2 = h2 & m51
+        h4 += h3 >> 51
+        h3 = h3 & m51
+        h4 = h4 & m51
+
+        let w0 = (h0 | (h1 << 51))
+        let w1 = ((h1 >> 13) | (h2 << 38))
+        let w2 = ((h2 >> 26) | (h3 << 25))
+        let w3 = ((h3 >> 39) | (h4 << 12))
+        fc9_write_u64_le(out32, 0, w0)
+        fc9_write_u64_le(out32, 8, w1)
+        fc9_write_u64_le(out32, 16, w2)
+        fc9_write_u64_le(out32, 24, w3)
+    }
+}
+
+fn fc9_fe_inv(out: *mut u64, z: *mut u64)
+    effects [no_alloc]
+{
+    // Compute z^(p-2) = z^(2^255 - 21) via standard Curve25519 addition chain
+    let mut t0: u64[5] = [0; 5]
+    let mut t1: u64[5] = [0; 5]
+    let mut t2: u64[5] = [0; 5]
+    let mut t3: u64[5] = [0; 5]
+    unsafe {
+        fc9_fe_sq(&mut t0[0], z)
+        fc9_fe_sq(&mut t1[0], &mut t0[0])
+        fc9_fe_sq_self(&mut t1[0])
+        fc9_fe_mul_into_r(z, &mut t1[0])
+        fc9_fe_mul_into(&mut t0[0], &mut t1[0])
+        fc9_fe_sq(&mut t2[0], &mut t0[0])
+        fc9_fe_mul_into(&mut t1[0], &mut t2[0])
+        fc9_fe_sq(&mut t2[0], &mut t1[0])
+        for _i in 1..5 { fc9_fe_sq_self(&mut t2[0]) }
+        fc9_fe_mul_into(&mut t1[0], &mut t2[0])
+        fc9_fe_sq(&mut t2[0], &mut t1[0])
+        for _i in 1..10 { fc9_fe_sq_self(&mut t2[0]) }
+        fc9_fe_mul_into(&mut t2[0], &mut t1[0])
+        fc9_fe_sq(&mut t3[0], &mut t2[0])
+        for _i in 1..20 { fc9_fe_sq_self(&mut t3[0]) }
+        fc9_fe_mul_into(&mut t2[0], &mut t3[0])
+        fc9_fe_sq_self(&mut t2[0])
+        for _i in 1..10 { fc9_fe_sq_self(&mut t2[0]) }
+        fc9_fe_mul_into(&mut t1[0], &mut t2[0])
+        fc9_fe_sq(&mut t2[0], &mut t1[0])
+        for _i in 1..50 { fc9_fe_sq_self(&mut t2[0]) }
+        fc9_fe_mul_into(&mut t2[0], &mut t1[0])
+        fc9_fe_sq(&mut t3[0], &mut t2[0])
+        for _i in 1..100 { fc9_fe_sq_self(&mut t3[0]) }
+        fc9_fe_mul_into(&mut t2[0], &mut t3[0])
+        fc9_fe_sq_self(&mut t2[0])
+        for _i in 1..50 { fc9_fe_sq_self(&mut t2[0]) }
+        fc9_fe_mul_into(&mut t1[0], &mut t2[0])
+        fc9_fe_sq_self(&mut t1[0])
+        for _i in 1..5 { fc9_fe_sq_self(&mut t1[0]) }
+        fc9_fe_mul(out, &mut t1[0], &mut t0[0])
+    }
+}
+
+pub fn fc9_x25519(scalar32: ptr, u_coord32: ptr, out32: ptr)
+    effects [no_alloc]
+{
+    let mut e: u8[32] = [0; 32]
+    unsafe {
+        for i in 0..32 { e[i] = ptr_read_u8(scalar32, i) }
+    }
+    e[0] = e[0] & 248
+    e[31] = (e[31] & 127) | 64
+
+    let mut x1: u64[5] = [0; 5]
+    let mut x2: u64[5] = [1, 0, 0, 0, 0]
+    let mut z2: u64[5] = [0; 5]
+    let mut x3: u64[5] = [0; 5]
+    let mut z3: u64[5] = [1, 0, 0, 0, 0]
+    let mut a: u64[5] = [0; 5]
+    let mut aa: u64[5] = [0; 5]
+    let mut b: u64[5] = [0; 5]
+    let mut bb: u64[5] = [0; 5]
+    let mut ee: u64[5] = [0; 5]
+    let mut c: u64[5] = [0; 5]
+    let mut d: u64[5] = [0; 5]
+    let mut da: u64[5] = [0; 5]
+    let mut cb: u64[5] = [0; 5]
+    let mut tmp: u64[5] = [0; 5]
+
+    unsafe {
+        fc9_fe_from_bytes(&mut x1[0], u_coord32)
+        fc9_fe_copy(&mut x3[0], &mut x1[0])
+        let mut swap: u64 = 0
+        let mut t: i64 = 254
+        while t >= 0 {
+            let kt = ((e[t >> 3] >> ((t & 7) as u8)) & 1) as u64
+            swap = swap ^ kt
+            fc9_fe_cswap(swap, &mut x2[0], &mut x3[0])
+            fc9_fe_cswap(swap, &mut z2[0], &mut z3[0])
+            swap = kt
+
+            fc9_fe_add(&mut a[0], &mut x2[0], &mut z2[0])
+            fc9_fe_sq(&mut aa[0], &mut a[0])
+            fc9_fe_sub(&mut b[0], &mut x2[0], &mut z2[0])
+            fc9_fe_sq(&mut bb[0], &mut b[0])
+            fc9_fe_sub(&mut ee[0], &mut aa[0], &mut bb[0])
+            fc9_fe_add(&mut c[0], &mut x3[0], &mut z3[0])
+            fc9_fe_sub(&mut d[0], &mut x3[0], &mut z3[0])
+            fc9_fe_mul(&mut da[0], &mut d[0], &mut a[0])
+            fc9_fe_mul(&mut cb[0], &mut c[0], &mut b[0])
+            fc9_fe_add(&mut tmp[0], &mut da[0], &mut cb[0])
+            fc9_fe_sq(&mut x3[0], &mut tmp[0])
+            fc9_fe_sub(&mut tmp[0], &mut da[0], &mut cb[0])
+            fc9_fe_sq_self(&mut tmp[0])
+            fc9_fe_mul(&mut z3[0], &mut x1[0], &mut tmp[0])
+            fc9_fe_mul(&mut x2[0], &mut aa[0], &mut bb[0])
+            fc9_fe_mul121666(&mut tmp[0], &mut ee[0])
+            fc9_fe_add_into_r(&mut aa[0], &mut tmp[0])
+            fc9_fe_mul(&mut z2[0], &mut ee[0], &mut tmp[0])
+            t -= 1
+        }
+        fc9_fe_cswap(swap, &mut x2[0], &mut x3[0])
+        fc9_fe_cswap(swap, &mut z2[0], &mut z3[0])
+
+        let mut inv_z2: u64[5] = [0; 5]
+        fc9_fe_inv(&mut inv_z2[0], &mut z2[0])
+        fc9_fe_mul_into(&mut x2[0], &mut inv_z2[0])
+        fc9_fe_to_bytes(out32, &mut x2[0])
+    }
+}
+
+pub fn fc9_x25519_base(scalar32: ptr, pub32: ptr)
+    effects [no_alloc]
+{
+    let mut base: u8[32] = [0; 32]
+    base[0] = 9
+    unsafe { fc9_x25519(scalar32, &mut base[0], pub32) }
+}
+
+pub fn fc9_x25519_encapsulate(recip_pk32: ptr, out_eph_pk32: ptr, out_key64: ptr)
+    effects [rand]
+{
+    let mut eph_sk: u8[32] = [0; 32]
+    let mut shared: u8[32] = [0; 32]
+    let mut kdf_in: u8[96] = [0; 96]
+    unsafe {
+        let _ = fill_bytes(&mut eph_sk[0], 32)
+        fc9_x25519_base(&mut eph_sk[0], out_eph_pk32)
+        fc9_x25519(&mut eph_sk[0], recip_pk32, &mut shared[0])
+        fc9_copy_bytes(&mut kdf_in[0], &mut shared[0], 32)
+        fc9_copy_bytes(ptr_add(&mut kdf_in[0], 32), out_eph_pk32, 32)
+        fc9_copy_bytes(ptr_add(&mut kdf_in[0], 64), recip_pk32, 32)
+        fc9_sha512(&mut kdf_in[0], 96, out_key64)
+        fc9_zero_bytes(&mut eph_sk[0], 32)
+        fc9_zero_bytes(&mut shared[0], 32)
+    }
+}
+
+pub fn fc9_x25519_decapsulate(recip_sk32: ptr, eph_pk32: ptr, out_key64: ptr)
+    effects [no_alloc]
+{
+    let mut recip_pk: u8[32] = [0; 32]
+    let mut shared: u8[32] = [0; 32]
+    let mut kdf_in: u8[96] = [0; 96]
+    unsafe {
+        fc9_x25519_base(recip_sk32, &mut recip_pk[0])
+        fc9_x25519(recip_sk32, eph_pk32, &mut shared[0])
+        fc9_copy_bytes(&mut kdf_in[0], &mut shared[0], 32)
+        fc9_copy_bytes(ptr_add(&mut kdf_in[0], 32), eph_pk32, 32)
+        fc9_copy_bytes(ptr_add(&mut kdf_in[0], 64), &mut recip_pk[0], 32)
+        fc9_sha512(&mut kdf_in[0], 96, out_key64)
+        fc9_zero_bytes(&mut shared[0], 32)
+    }
+}
+
+pub fn fc9_x25519_keygen_json() -> String
+    effects [alloc, rand]
+{
+    let mut sk: u8[32] = [0; 32]
+    let mut pk: u8[32] = [0; 32]
+    let mut sk_hex = String::new()
+    let mut pk_hex = String::new()
+    unsafe {
+        let _ = fill_bytes(&mut sk[0], 32)
+        sk[0] = sk[0] & 248
+        sk[31] = (sk[31] & 127) | 64
+        fc9_x25519_base(&mut sk[0], &mut pk[0])
+        sk_hex = bytes_to_hex(&mut sk[0], 32)
+        pk_hex = bytes_to_hex(&mut pk[0], 32)
+        fc9_zero_bytes(&mut sk[0], 32)
+    }
+    let mut res = String::with_capacity(256)
+    res.push_str("{\"ok\":true,\"algorithm\":\"X25519 (RFC 7748)\",\"secret_key\":\"")
+    res.push_str(sk_hex.as_str())
+    res.push_str("\",\"public_key\":\"")
+    res.push_str(pk_hex.as_str())
+    res.push_str("\"}")
+    return res
+}
