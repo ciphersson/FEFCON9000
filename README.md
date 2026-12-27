@@ -2,203 +2,190 @@
 
 # FEFCON9000
 
-**Experimental Universal, Media & AI/LLM Lossless Compression Suite — Built 100% in [FEF9](https://github.com/ciphersson/FEF9)**
+**Experimental Pure-[FEF9](https://github.com/ciphersson/FEF9) Lossless Compressor & AI-Native Container Research Project**
 
-[![Release](https://img.shields.io/badge/release-v3.0.0--experimental-f59e0b?style=flat-square)](https://github.com/ciphersson/FEFCON9000)
+[![CI (Linux)](https://github.com/ciphersson/FEFCON9000/actions/workflows/ci.yml/badge.svg)](https://github.com/ciphersson/FEFCON9000/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/badge/release-v0.1.0--alpha-f59e0b?style=flat-square)](https://github.com/ciphersson/FEFCON9000/releases/tag/v0.1.0-alpha)
 [![License: MIT](https://img.shields.io/badge/License-MIT-00c86e?style=flat-square)](LICENSE)
 [![Language](https://img.shields.io/badge/written%20in-100%25%20Pure%20FEF9-10b981?style=flat-square)](https://github.com/ciphersson/FEF9)
-[![Platforms](https://img.shields.io/badge/platform-Windows%20x64%20AVX2%20%7C%20Linux%20x86--64--v3-0f172a?style=flat-square)](#downloads)
-[![Self-Test](https://img.shields.io/badge/selftest-39%2F39%20passing-059669?style=flat-square)](#verification--security)
-[![Benchmarks](https://img.shields.io/badge/AI%20%26%20Media%20Suite-15%2F15%20sweep-00c86e?style=flat-square)](#benchmarks)
+[![Self-Test](https://img.shields.io/badge/selftest-39%2F39%20passing-059669?style=flat-square)](#verification)
 
-[Downloads](#downloads) · [Benchmarks](#benchmarks) · [Quick Start](#quick-start) · [AI / MCP Server](#ai--mcp-server) · [Technical Report (PDF)](docs/FEFCON9000_Technical_Report.pdf) · [Building from Source](#building-from-source)
+[Downloads](#downloads) · [Honest Benchmarks](#benchmarks) · [Architecture](#architecture) · [Quick Start](#quick-start) · [MCP Server](#ai--mcp-server) · [Known Issues & Roadmap](#known-issues--v020-roadmap)
 
 </div>
 
 ---
 
 > [!WARNING]
-> **Experimental v3.0.0 Release — Please Read Before Using on Critical Data**
+> **Early Experimental `v0.1.0-alpha` Release — Read Before Using**
 >
-> **FEFCON9000 v3.0.0** is an **experimental** research and engineering release written 100% from scratch in the [FEF9](https://github.com/ciphersson/FEF9) programming language with **zero external C compression or crypto dependencies**.
-> - Always keep original backups when testing new experimental archive formats (`.feff`, `.fefAI`, etc.).
-> - All cryptographic primitives (AES-256-GCM, ChaCha20-Poly1305, XChaCha20-Poly1305, Serpent-256, Twofish-256, Camellia-256, Triple-Cascade, Argon2id-FEF, X25519) pass **39/39 NIST/RFC self-tests**, **but have not undergone an independent third-party security audit**. Do not rely on this experimental release for high-stakes regulated security without independent review.
-> - See [Honest Limitations & Roadmap](#honest-limitations--v40-roadmap) for complete transparency on where mature C/assembly tools still lead.
-
----
-
-## What Is FEFCON9000?
-
-Most general-purpose archivers treat every file as an opaque stream of 1990s text bytes. **FEFCON9000** takes a domain-first approach designed from the ground up for the modern AI era: it inspects each file, applies mathematically **bijective** (100% bit-exact lossless) transforms tailored to the data type, and competes multiple compression engines automatically — verifying every output with **XXH64 + SHA-256 + BLAKE3**.
-
-### Core Capabilities
-- **8 Lossless Compression Engines (IDs 0–7):** `STORE`, `FEF-FAST` (64K LZ77 + rep offsets), `FEF-STREAM` (AVX2/SIMD LZ4-class, **2.67 GB/s enc / 4.00 GB/s dec** in memory), `FEF-HYPER` (4 MB LZMA-class 12-state range coder + 4-deep lazy matching), `FEF-ULTRA` (512 KB O(n log n) BWT + MTF + RUNA/RUNB), `FEF-RANS` (4-way interleaved 32-bit rANS), `FEF-AI` (8-predictor PAQ-class `CM-NEURAL` logistic mixer + 2-stage SSE), and `FEF-MEDIA`.
-- **AI / LLM-Native Formats & Quantization:** Format-aware `.safetensors`, `.npy`, `.gguf`, **`BF16`**, **`GGUF Q8_0`** (34 B block split), **`GGUF Q4_0`** (18 B nibble-plane split), `FP32`/`FP16` (`rotl1`-aligned BEMT), `F9TK` per-context MTF-8 LLM token IDs, and trainable `.fefdict` seed dictionaries.
-- **Zero-Unpack AI RAG Search (`Bloom-128`):** Embeds a 16-byte lowercase 4-gram Bloom fingerprint per chunk inside the compressed directory trailer — skipping **92.3% of chunks (`12/13`) in 440 µs** without decompressing.
-- **FastCDC Content-Defined Deduplication (`--dedup`):** Dual-mask Gear rolling hash detects shifted duplicate blocks and emits zero extra payload bytes.
-- **Self-Healing Recovery Records (`GF(256)` Cauchy Reed-Solomon):** Optional `--recovery=N%` parity protects archives against bit rot and bad sectors over $\mathbb{F}_{2^8}$ (`0x11D`), mathematically reconstructing up to $M$ corrupted stripes.
-- **Fused OpenCL 1.2 GPU Acceleration:** Delay-loaded `OpenCL.dll` with 2-stage VRAM-resident AI tensor kernels (`BEMT32 + Delta + FEF-STREAM`) and zero-crash CPU fallback. Toggleable directly in Regular & Advanced GUI modes.
-- **Native AI Agent MCP Server (`fefcon9000 mcp`):** Zero-dependency stdio JSON-RPC 2.0 server exposing 7 tools (`fefcon_inspect`, `fefcon_read_chunk`, `fefcon_search`, `fefcon_compress`, `fefcon_extract`, `fefcon_hash`, `fefcon_repair`).
-- **Full Cryptography Workbench:** RFC 7748 **X25519** public-key archives, 8 AEAD ciphers (including 4-bit Shoup GHASH AES-256-GCM & Triple-Cascade), 3 KDFs (`argon2id-fef`, `pbkdf2-sha512`, `pbkdf2-sha256`), and 7 cryptographic/fast hashes.
-- **Legacy Read Support:** Pure-FEF9 RFC 1951 Inflate reader for `.zip` and `.gz` (`l`, `t`, `x` with CRC32 + path-traversal guard).
-- **Modern Cross-Platform GUI & CLI:** 7-Zip-inspired CLI + offline Cyber-Obsidian GUI with Regular & Advanced modes, real-time chunk progress bar, native Windows Explorer / Linux `zenity` dialogs, and green-on-black app/file icons.
+> **FEFCON9000** is an **experimental research prototype** written 100% from scratch in the [FEF9](https://github.com/ciphersson/FEF9) programming language with **zero external C compression or cryptography libraries**. Its primary purpose is exercising FEF9 on a large cross-platform systems project and exploring AI-native container ideas (`.safetensors`/`BF16` repacking, `Bloom-128` zero-unpack RAG search, `FastCDC` dedup, `GF(256)` Reed-Solomon recovery, and a stdio MCP server).
+>
+> - **Always keep original backups.** Do not rely on `v0.1.0-alpha` as your sole copy of important data.
+> - **Cryptography is unaudited.** Default KDF is standardized to **`pbkdf2-sha512`**. All ciphers pass NIST/RFC test vectors (`39/39` self-test), but **none have been independently audited**. Exotic ciphers (`serpent256`, `twofish256`, `camellia256`, `cascade`) and `argon2id-fef` are experimental and should **not** be relied upon for sensitive security.
+> - **GPU offload is OFF by default.** OpenCL 1.2 kernels are PCIe-transfer-bound and slower than CPU on most workloads (see [GPU Reality Check](#gpu-reality-check)).
+> - **Re-versioned honestly:** An earlier single-commit prototype was labeled `v3.0.0`. This release resets to **`v0.1.0-alpha`**, removes prebuilt binaries from git history, deduplicates the Windows/Linux CLI, fixes the end-to-end streaming hash bottleneck, adds GitHub Actions CI, and publishes real domain-rival benchmarks (including losses and bugs).
 
 ---
 
 ## Downloads
 
-Prebuilt, zero-dependency binaries and Windows installers (MIT License):
+Prebuilt binaries and installers are published on **[GitHub Releases (`v0.1.0-alpha`)](https://github.com/ciphersson/FEFCON9000/releases/tag/v0.1.0-alpha)** — **not** committed into the git repository.
 
-| Artifact | Platform | Size | Notes |
+| Release Asset | Platform | Size | Notes |
 |---|---|---:|---|
-| [FEFCON9000_Setup_v3.0.0.exe](installer/output/FEFCON9000_Setup_v3.0.0.exe) | Windows x64 | 2.21 MB | Inno Setup 6 — **Full Suite (GUI + CLI)**, CLI-Only, or Custom |
-| [FEFCON9000_CLI_Setup_v3.0.0.exe](installer/output/FEFCON9000_CLI_Setup_v3.0.0.exe) | Windows x64 | 2.17 MB | Dedicated standalone CLI & MCP Server installer |
-| [fefcon9000.exe](fefcon9000.exe) | Windows x64 AVX2/BMI2 | 828 KB | Standalone CLI, HTTP GUI server, & MCP server |
-| [FEFCON9000_GUI.exe](FEFCON9000_GUI.exe) | Windows x64 AVX2/BMI2 | 803 KB | Zero-console desktop GUI launcher |
-| [fefcon9000-linux](dist/linux/fefcon9000-linux) | Linux x86-64-v3 ELF | 634 KB | Native PIE executable (glibc-only, zero external deps) |
-| [FEFCON9000_Technical_Report.pdf](docs/FEFCON9000_Technical_Report.pdf) | PDF (9 pages) | 141 KB | Plain-English Guide + Formal Academic Paper by Frank Forrester |
+| `FEFCON9000_Setup_v0.1.0-alpha.exe` | Windows x64 | 2.21 MB | Inno Setup 6 — GUI + CLI, CLI-only, or Custom |
+| `FEFCON9000_CLI_Setup_v0.1.0-alpha.exe` | Windows x64 | 2.18 MB | Standalone CLI & MCP server installer |
+| `fefcon9000.exe` | Windows x64 AVX2/BMI2 | 831 KB | Standalone CLI, local HTTP GUI server, & MCP server |
+| `FEFCON9000_GUI.exe` | Windows x64 AVX2/BMI2 | 805 KB | Zero-console desktop GUI launcher |
+| `fefcon9000-linux` | Linux x86-64-v3 ELF | 634 KB | Native PIE binary (glibc-only; zero external deps) |
+| `FEFCON9000_Technical_Report.pdf` | PDF (9 pages) | 141 KB | Early write-up by Frank Forrester (predates `v0.1.0-alpha` re-scoping) |
+
+---
+
+## Single Unified Container Format
+
+FEFCON9000 uses **one binary container format (`.feff`)** with a `container_type` byte in its 136-byte fixed header.
+
+Optional extensions such as `.fefAI`, `.fefM`, `.fefV`, `.fefI`, `.fefD`, and `.fefX` are **not** separate incompatible formats — they are simply convenience filename hints that pick a default preset (codec, transform, or encryption header mode). Any extension can be opened and extracted identically.
+
+Legacy `.zip` and `.gz` files are supported read-only (`l`, `t`, `x`) via a pure-FEF9 RFC 1951 Inflate reader with CRC32 verification and path-traversal guards.
 
 ---
 
 ## Benchmarks
 
-Every single benchmark below is **reproducible** using the scripts in `bench/` and **100% SHA-256 bit-exact verified** on every extracted file. Lower ratio `%` = smaller archive.
+Every benchmark below is reproducible via `bench/` and **100% SHA-256 bit-exact verified** on every decompressed output. Lower ratio `%` = smaller output. **We report every loss and bug alongside every win.**
 
-### 1. Official Calgary Corpus (18 Files, `3,251,493 B` / `3.10 MiB`)
+### 1. Multi-MB AI Tensors vs Real `byte-shuffle + zstd-19` & C-`Blosc2`
 
-> **#2 Overall on Ratio** — beats `lzma-6`, native **7-Zip LZMA2 (`-mx=9`)**, and **`zstd-19`** (winning **14 of 18 individual files** vs `lzma-6`).
+Measured with [bench/domain_rivals_bench.py](bench/domain_rivals_bench.py) (`blosc2 4.18.0`, `zstandard 0.26.0`, Python `lzma`). Full JSON: [bench/domain_rivals_results.json](bench/domain_rivals_results.json).
 
-| Compressor | Comp Bytes | Ratio | Enc (ms) | Enc MB/s | Dec (ms) | Dec MB/s |
+| Workload | `zstd-3` | `zstd-19` | `shuf+zstd-19` | `blosc2-zstd9` | `lzma-6` | **`FEF-HYPER (6T)`** | **`FEF-AI (6T)`** |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **Safetensors 8 MiB** *(F32+BF16)* | 85.30% | 85.27% | 78.05% | 78.77% | 81.66% | 79.49% *(497/173 ms)* | **76.66%** *(3,194/2,274 ms)* |
+| **BF16 8 MiB** | 77.94% | 76.61% | **68.29%** | 68.97% | 70.90% | 71.76% *(496/164 ms)* | 68.82% *(3,005/2,405 ms)* |
+| **FP32 8 MiB** | 92.66% | 92.62% | **83.52%** | 84.64% | 92.11% | 86.60% *(519/188 ms)* | 84.89% *(3,541/2,818 ms)* |
+| **GGUF Q8_0 4 MiB** *(known bug)* | 91.35% | 91.38% | — | — | **90.98%** | 100.01% *(store)* | 100.01% *(store)* |
+| **GGUF Q4_0 4 MiB** *(known bug)* | 89.96% | 88.93% | — | — | **87.29%** | 98.02% | 98.19% |
+
+**Honest takeaway on AI tensors:**
+- On **8 MiB `.safetensors`**, `FEF-AI (6T)` achieves the smallest output (**`76.66%`**), beating both `shuf(2B)+zstd-19` (`78.05%`) and `blosc2-zstd9(2B)` (`78.77%`).
+- On **8 MiB `BF16`**, `FEF-AI (6T)` (`68.82%`) edges out `blosc2-zstd9(2B)` (`68.97%`) and trails `shuf(2B)+zstd-19` (`68.29%`).
+- On **8 MiB `FP32`**, `shuf(4B)+zstd-19` (`83.52%`) and `blosc2-zstd9(4B)` (`84.64%`) both beat `FEF-AI` (`84.89%`).
+- **Decode speed trade-off:** C-`Blosc2` decodes 8 MiB tensors in **6.5–10.0 ms**, whereas `FEF-AI` takes **2.3–2.8 s** (and `FEF-HYPER` takes **164–188 ms**). For fast model loading, `Blosc2` / `byte-shuffle+zstd` is dramatically faster.
+- **Known bug on 4 MiB raw `GGUF Q8_0` / `Q4_0`:** Our `F9QT` transform regressed to `100.01%` (`store+none`) / `98.19%` on 4 MiB multi-chunk `.q8`/`.q4` files because chunk boundaries do not preserve 34 B / 18 B quant-block alignment and auto-detection misses the raw layout. Tracked for `v0.2.0`.
+
+### 2. Official 212 MB Silesia Corpus — `--fast-hash` End-to-End Fix
+
+Previously, `-mstream` computed SHA-256 + BLAKE3 + XXH64 + Bloom-128 on every chunk, collapsing end-to-end throughput to `79.2 MB/s` enc / `133.0 MB/s` dec. In `v0.1.0-alpha`, `-mstream` and `--profile=realtime` automatically enable **`--fast-hash`** (per-chunk XXH64 integrity only; pass `--full-hash` or `--ai-index` to opt back in):
+
+| Compressor (211,938,580 B / 202.12 MiB) | Comp Bytes | Ratio | Enc (ms) | Enc MB/s | Dec (ms) | Dec MB/s |
 |---|---:|---:|---:|---:|---:|---:|
-| `bz2-9` | 866,501 | 26.65% | 224.0 | 13.8 | 98.6 | 31.5 |
-| **`FEFCON9000 -mx=8 (6T)`** | **872,203** | **26.82%** | 4,007.0 | 0.8 | 1,627.0 | 1.9 |
-| `lzma-6` | 885,716 | 27.24% | 1,168.1 | 2.7 | 58.5 | 53.0 |
-| `7z-lzma2 (-mx=9)` | 886,959 | 27.28% | 975.3 | 3.2 | 367.8 | 8.4 |
-| `zstd-19` | 921,001 | 28.33% | 1,138.3 | 2.7 | 7.6 | 407.4 |
-| **`FEF-HYPER 256K (6T)`** | **996,278** | **30.64%** | 467.0 | 6.6 | 86.0 | 36.1 |
-| `zlib-9` | 1,059,661 | 32.59% | 400.4 | 7.7 | 14.7 | 210.9 |
-| `zstd-3` | 1,059,839 | 32.60% | 21.0 | 147.4 | 5.2 | 593.2 |
-| `zstd-1` | 1,164,126 | 35.80% | 13.9 | 223.3 | 5.3 | 590.6 |
-| `zlib-1` | 1,238,891 | 38.10% | 51.5 | 60.2 | 13.3 | 233.4 |
-| **`FEF-STREAM (6T)`** | **1,656,199** | **50.94%** | 69.0 | 44.9 | 46.0 | 67.4 |
-| `lz4` | 1,690,723 | 52.00% | 9.4 | 330.7 | 4.4 | 701.6 |
+| **`FEF-STREAM` *before* (full hash, 6T)** | 100,039,619 | 47.20% | 2,553.0 | 79.2 | 1,520.0 | 133.0 |
+| **`FEF-STREAM --fast-hash` (6T, `v0.1.0-alpha`)** | **100,038,628** | **47.20%** | **597.0** | **338.6** | **377.0** | **536.1** |
+| `lz4` | 100,914,799 | 47.62% | 404.7 | 499.4 | 143.4 | 1,409.4 |
+| `zstd-1` | 73,229,468 | 34.55% | 617.0 | 327.6 | 257.4 | 785.4 |
+| `zlib-1` | 77,246,811 | 36.45% | 2,952.8 | 68.5 | 706.9 | 285.9 |
 
-*Solid Calgary folder:* `7z-lzma2 solid (-mx=9)` = `853,124 B (26.24%)` vs `FEFCON9000 solid -mx=8 (6T)` = `885,239 B (27.23%)`.
+**Result:** **4.28× faster encode** and **4.03× faster decode** end-to-end on real disk files. `FEF-STREAM --fast-hash (6T)` produces smaller output than `lz4` (`47.20%` vs `47.62%`) and encodes slightly faster than single-threaded `zstd-1` (`338.6` vs `327.6 MB/s`), while `lz4` remains faster on both encode (`499.4 MB/s`) and decode (`1,409.4 MB/s`), and `zstd-1` achieves a far better ratio (`34.55%`).
 
-### 2. Official Silesia Corpus (12 Files, `211,938,580 B` / `202.12 MiB`)
+#### Full Silesia (202.12 MiB) & Calgary (3.10 MiB) Ratio Comparison
 
-> Beats **`zstd-3`**, **`zlib-9`** (in both ratio and encode speed), **`zstd-1`**, **`zlib-1`**, and **`lz4`** on ratio — and beats native **7-Zip LZMA2 (`-mx=9`) on `x-ray` medical scans** (`51.94%` vs `52.86%`).
+From [bench/corpora_results.json](bench/corpora_results.json) (prior run before `--fast-hash`; `FEF-HYPER` ratios are unchanged):
 
-| Compressor | Comp Bytes | Ratio | Enc (ms) | Enc MB/s | Dec (ms) | Dec MB/s |
-|---|---:|---:|---:|---:|---:|---:|
-| `7z-lzma2 (-mx=9)` | 48,758,631 | 23.01% | 50,076.5 | 4.0 | 1,972.7 | 102.5 |
-| `lzma-6` | 49,233,340 | 23.23% | 77,337.4 | 2.6 | 2,977.4 | 67.9 |
-| `7z-lzma2 (-mx=6)` | 49,608,949 | 23.41% | 44,849.5 | 4.5 | 1,994.6 | 101.3 |
-| `zstd-19` | 52,891,946 | 24.96% | 80,628.7 | 2.5 | 314.6 | 642.5 |
-| `bz2-9` | 54,506,769 | 25.72% | 15,747.9 | 12.8 | 5,675.5 | 35.6 |
-| **`FEF-HYPER 4MB (6T)`** | **58,589,330** | **27.64%** | 18,886.0 | 10.7 | 2,914.0 | 69.4 |
-| **`FEF-HYPER 256K (6T)`** | **62,456,430** | **29.47%** | 9,790.0 | 20.6 | 2,374.0 | 85.1 |
-| `zstd-3` | 66,137,723 | 31.21% | 1,054.1 | 191.7 | 299.5 | 674.9 |
-| `zlib-9` | 67,643,273 | 31.92% | 19,037.1 | 10.6 | 675.6 | 299.2 |
-| `zstd-1` | 73,229,468 | 34.55% | 629.3 | 321.2 | 261.8 | 771.9 |
-| `zlib-1` | 77,246,811 | 36.45% | 3,017.9 | 67.0 | 716.6 | 282.0 |
-| **`FEF-STREAM (6T)`** | **100,039,619** | **47.20%** | 2,553.0 | 79.2 | 1,520.0 | 133.0 |
-| `lz4` | 100,914,799 | 47.62% | 411.1 | 491.7 | 126.7 | 1,595.1 |
+| Compressor | Silesia Ratio | Silesia Enc / Dec MB/s | Calgary Ratio | Calgary Enc / Dec MB/s |
+|---|---:|---:|---:|---:|
+| `7z-lzma2 (-mx=9)` | **23.01%** | 4.0 / 102.5 | 27.28% | 3.2 / 8.4 |
+| `lzma-6` | 23.23% | 2.6 / 67.9 | 27.24% | 2.7 / 53.0 |
+| `zstd-19` | 24.96% | 2.5 / 642.5 | 28.33% | 2.7 / **407.4** |
+| `bz2-9` | 25.72% | 12.8 / 35.6 | **26.65%** | 13.8 / 31.5 |
+| **`FEFCON9000 -mx=8 (6T)`** | — | — | 26.82% | 0.8 / **1.9** |
+| **`FEF-HYPER 4MB (6T)`** | 27.64% | 10.7 / 69.4 | — | — |
+| **`FEF-HYPER 256K (6T)`** | 29.47% | 20.6 / 85.1 | 30.64% | 6.6 / 36.1 |
+| `zstd-3` | 31.21% | 191.7 / 674.9 | 32.60% | 147.4 / 593.2 |
+| `zlib-9` | 31.92% | 10.6 / 299.2 | 32.59% | 7.7 / 210.9 |
 
-*Standout Silesia files:* `x-ray` **`51.94%`** (vs `52.86%` `7z-9` / `60.53%` `zstd-19`) · `ooffice` **`40.17%`** (vs `42.18%` `zstd-19`) · `sao` **`68.36%`** (vs `68.95%` `zstd-19`). *Why `7z-9` leads on 40–50 MB files:* `7-Zip` searches a 64 MB dictionary window while `FEF-HYPER` currently caps at 4 MB. Full per-file JSON: [bench/corpora_results.json](bench/corpora_results.json).
+*Why `7z-9` beats `FEF-HYPER` on Silesia:* `7-Zip` uses a 64 MB dictionary window; `FEF-HYPER` currently caps at 4 MB. On Calgary, `FEFCON9000 -mx=8` reaches `26.82%`, but decodes at only **1.9 MB/s** vs `zstd-19`'s **407.4 MB/s** — unacceptable for large backup restores.
 
-### 3. AI / LLM & Lossless Media Suite (`15 / 15` Clean Sweep)
+### 3. Lossless Audio vs Real `FLAC` & Image vs Real `PNG-9 opt` (4 MiB)
 
-| # | Workload | Orig Bytes | `zlib-9` | `bz2-9` | `lzma-6` | **FEFCON9000 v3.0** | Pipeline | Enc / Dec (ms) |
-|---:|---|---:|---:|---:|---:|---:|---|---:|
-| 1 | **FP32 Tensor (`.f32`)** | 262,144 | 92.77% | 95.36% | 92.47% | **84.98%** | `fef-ai+bemt32` | 877 / 286 |
-| 2 | **FP16 Tensor (`.f16`)** | 262,144 | 92.21% | 89.70% | 90.01% | **88.29%** | `fef-ai+bemt16` | 427 / 261 |
-| 3 | **BF16 Tensor (`.bf16`)** | 262,144 | 79.13% | 69.28% | 72.25% | **68.94%** | `fef-ai+ai-quant` | 317 / 307 |
-| 4 | **GGUF Q8_0 (`.q8`)** | 208,896 | 91.49% | 93.48% | 91.26% | **89.10%** | `fef-ai+ai-quant` | 379 / 293 |
-| 5 | **GGUF Q4_0 (`.q4`)** | 221,184 | 90.30% | 90.92% | 88.18% | **84.94%** | `fef-ai+ai-quant` | 378 / 269 |
-| 6 | **Safetensors F32+F16** | 196,816 | 92.58% | 97.19% | 91.75% | **86.35%** | `fef-ai+ai-tensor` | 285 / 214 |
-| 7 | **NumPy FP32 (`.npy`)** | 131,200 | 92.71% | 96.02% | 92.55% | **85.23%** | `fef-ai+ai-tensor` | 168 / 147 |
-| 8 | **LLM Tokens (`.tok`)** | 131,072 | 15.74% | 10.94% | 12.33% | **9.84%** | `fef-ai+tokens-bigram` | 55 / 39 |
-| 9 | **LLM JSONL+Code** | 200,000 | 1.83% | 1.38% | 0.782% *(1,564 B)* | **0.780% *(1,560 B)*** | `fef-hyper+lpt` | 298 / 3 |
-| 10 | **FEF9 Real Source** | 250,000 | 18.29% | 15.66% | 15.56% | **14.33%** | `fef-ai+lpt` | 372 / 134 |
-| 11 | **Stereo WAV 16b** | 262,188 | 93.49% | 82.71% | 82.17% | **26.50%** *(3.10×)* | `fef-media+audio-ms-lpc` | 196 / 153 |
-| 12 | **Stereo WAV 24b** | 262,184 | 97.87% | 99.53% | 94.61% | **26.73%** *(3.54×)* | `fef-media+audio-ms-lpc` | 212 / 141 |
-| 13 | **RGB24 Video 14f** | 258,064 | 1.80% | 1.38% | 0.91% | **0.54%** | `fef-ultra+video-paeth` | 122 / 5 |
-| 14 | **BMP 24b Image** | 261,174 | 2.01% | 1.83% | 0.81% | **0.51%** | `fef-hyper+video-paeth` | 123 / 3 |
-| 15 | **Mixed Solid `.feff`** | 1,505,714 | 49.50% | 50.57% | 46.59% | **45.85%** | `fef-hyper+none` | 498 / 288 |
+| Workload | Domain Rival | `zstd-19` | `lzma-6` | **`FEF-MEDIA (6T)`** |
+|---|---|---:|---:|---:|
+| **WAV 16-bit 4 MiB** | **`FLAC`: 25.94%** *(100 / 21 ms)* | 91.76% *(658 / 13 ms)* | 80.78% *(871 / 192 ms)* | **79.26%** *(1,497 / 1,253 ms)* — *loses badly* |
+| **WAV 24-bit 4 MiB** | **`FLAC`: 24.63%** *(76 / 18 ms)* | 98.26% *(490 / 6 ms)* | 92.65% *(814 / 198 ms)* | **90.16%** *(1,537 / 1,282 ms)* — *loses badly* |
+| **BMP 24b 4 MiB** | `PNG-9 opt`: 17.18% *(1,732 / 21 ms)* | 14.30% *(1,560 / 5 ms)* | 9.51% *(2,309 / 74 ms)* | **8.82%** *(1,405 / 1,225 ms)* — *ratio win, slow dec* |
 
-### 4. Throughput, Parallel Scaling & Fused GPU (Measured)
-- **`FEF-STREAM` (8 MiB in-memory, AVX2/ERMS):** `0.40%` ratio | **Encode `2,666.7 MB/s` (`3 ms`)** — `6.4×` faster than `zlib-1` (`413.8 MB/s`) | **Decode `4,000.0 MB/s` (`2 ms`)** — `4.4×` faster than `zlib-1` (`906.0 MB/s`).
-- **`FEF-STREAM` (8 MiB end-to-end `.feff` w/ SHA-256 + BLAKE3 + XXH64 + Bloom-128):** `36,481 B (0.43%)` | `82.5 MB/s` enc / `140.4 MB/s` dec.
-- **4 MiB Multi-Threaded Scaling (`-mmt=1` → `-mmt=6`):** Enc `4,019 → 1,642 ms` (**2.45×**) | Dec `3,282 → 1,294 ms` (**2.54×**, zero-barrier 256-chunk decode waves).
-- **NVIDIA GeForce RTX 2060 (34 CU, OpenCL 1.2 Fused VRAM, all `bit_exact: true`):**
-  - 32 MiB Fused 2-Stage AI Tensor (`BEMT32+Delta+FEF-STREAM`, `68.44%`): **42–48 ms GPU (`667–762 MB/s`)** vs **45–48 ms CPU (`696–711 MB/s`)**.
-  - 32 MiB Batch `FEF-STREAM` (`0.60%`): `38–41 ms` GPU vs `4 ms` CPU (`8,000 MB/s` repeating JSONL).
-  - 16 MiB Legacy `BEMT32`: `11–13 ms` GPU vs `5–7 ms` CPU.
+**Honest takeaway on media:**
+- **Use FLAC for lossless audio.** On multi-MB WAV files, our chunk-0-only `RIFF/WAVE` header check leaves chunks 1..N untransformed (`pipeline: fef-media+none`), so real `libFLAC` crushes us by more than **3× on size** and **60× on decode speed**.
+- On the 4 MiB 24-bit BMP image, `FEF-MEDIA` achieves the smallest size (`8.82%` vs `PNG-9 opt` `17.18%`), **but `PNG-9` decodes 58× faster (21 ms vs 1,225 ms) and `zstd-19` decodes 245× faster (5 ms)**. (Note: synthetic gradient+noise BMP; natural photographic PNG/JXL comparisons are not yet included.)
 
-### Reproduce the Benchmarks
+### GPU Reality Check
+
+Measured on NVIDIA GeForce RTX 2060 (34 CU, OpenCL 1.2 delay-loaded `OpenCL.dll`, all `bit_exact: true`):
+
+| Benchmark | CPU | GPU (incl. PCIe) | Verdict |
+|---|---:|---:|---|
+| 16 MiB `BEMT32` | **4 ms** (4,000 MB/s) | 12 ms (1,333 MB/s) | CPU wins 3× |
+| 32 MiB `FEF-STREAM` | **4 ms** (8,000 MB/s) | 35 ms (914 MB/s) | CPU wins 8.75× |
+| 32 MiB fused `BEMT32+Delta+Stream` | 43 ms (744 MB/s) | **39 ms** (821 MB/s) | ~10% faster only when VRAM-fused |
+
+Because PCIe transfer overhead makes OpenCL slower than AVX2 CPU on most workloads, **GPU offload is OFF by default** and labeled experimental.
+
+### Reproduce Benchmarks
 ```bash
-python bench/compare_benchmarks.py       # 15-workload AI/Media suite + 8 MiB speed + MT scaling
-python bench/run_corpora_bench.py        # Downloads & runs official Calgary + Silesia corpora
+python bench/domain_rivals_bench.py      # Multi-MB Blosc2, FLAC, PNG & Silesia --fast-hash
+python bench/run_corpora_bench.py        # Official Calgary + Silesia corpora
 ```
 
 ---
 
-## Container Format Ecosystem
+## Architecture
 
-| Extension | Purpose | Default Pipeline |
-|---|---|---|
-| `.feff` | Everyday universal file & folder archives | Auto Classifier (`FEF-HYPER` / `FEF-STREAM`) |
-| `.fefAI` | LLM weights (`.safetensors`, `.npy`, `.gguf`, `BF16`, `Q8_0`, `Q4_0`), `.tok`, RAG | `FEF-AI` + `F9AT` / `F9QT` / `F9TK` / `LPT` |
-| `.fefM` | Lossless music & PCM audio (16/24-bit `.wav`) | `FEF-MEDIA` + Reversible L-R + 5-way LPC (`FCA2`) |
-| `.fefV` | Lossless video sequences (multi-frame RGB24, `Y4M`) | `FEF-MEDIA` + 3-plane 8×8 MC + MED (`FCV2`) |
-| `.fefI` | Lossless images (24-bit BMP, PPM P6, 24-bit TGA) | `FEF-MEDIA` + SubGreen + MED (`FCV2`) |
-| `.fefD` | Datasets, corpora & structured logs | `FEF-AI` + `CM-NEURAL` / `FEF-HYPER` |
-| `.fefX` | Authenticated encrypted vaults (password or X25519) | AEAD + Argon2id-FEF / X25519 + `-mhe=on` |
-| `.zip` / `.gz` | Legacy compatibility (read/list/test/extract) | Pure-FEF9 RFC 1951 Inflate + CRC32 |
+The codebase is split into **26 modular `.fef9` files** under `src/` with **zero duplicated CLI logic** across Windows and Linux:
+
+- **Thin Platform Entrypoints:** `src/main.fef9` (41 lines, Windows) and `src/main_linux.fef9` (41 lines, Linux) include their GPU backend (`gpu_opencl.fef9` vs `gpu_opencl_linux.fef9` stub) and delegate directly to shared **`src/cli_app.fef9`** (402 lines). `src/gui_launcher.fef9` is 55 lines.
+- **Core Compression & Transforms:** `stream_codec.fef9`, `codecs.fef9`, `range_coder.fef9`, `rans.fef9`, `transforms.fef9`, `ai_tensors.fef9`, `ai_dict.fef9`, `media_codecs.fef9`, `parallel.fef9`.
+- **Container, Recovery & Legacy Read:** `container.fef9`, `fec_recovery.fef9` (GF(256) Cauchy Reed-Solomon), `compat_zip_gz.fef9` (read-only RFC 1951 Inflate).
+- **Cryptography & Hashing (Unaudited):** `crypto_ext.fef9` (default KDF `pbkdf2-sha512`), `x25519.fef9`, `hash.fef9`.
+- **UI, MCP & Self-Test:** `gui_server.fef9`, `gui_assets.fef9`, `mcp_server.fef9`, `selftest.fef9`, `util.fef9`.
 
 ---
 
 ## Quick Start
 
 ```powershell
-# Verify all 39 crypto, codec, transform, Bloom-128 & GF(256) RS self-tests
+# Run all 39 crypto, codec, transform, Bloom-128 & GF(256) RS self-tests
 .\fefcon9000.exe selftest
 
-# Everyday compression & extraction (default .feff)
+# Everyday archive & extract (unified .feff container)
 .\fefcon9000.exe a backup.feff ./my_folder
 .\fefcon9000.exe x backup.feff -o./restored
 
-# Ultra-fast AVX2 streaming (or --profile=realtime)
+# Fast streaming (auto-enables --fast-hash XXH64-only; ~339/536 MB/s on Silesia)
 .\fefcon9000.exe a -mstream -mmt=6 fast.feff ./big_folder
 
-# AI RAG archive with FastCDC dedup + self-healing GF(256) recovery record
-.\fefcon9000.exe a --profile=ai-rag --recovery=15 corpus.fefAI ./docs
+# Force full SHA-256 + BLAKE3 verification even with -mstream
+.\fefcon9000.exe a -mstream --full-hash -mmt=6 checked.feff ./big_folder
 
-# Zero-unpack Bloom-filtered search & self-healing corruption repair
-.\fefcon9000.exe search corpus.fefAI "query phrase"
-.\fefcon9000.exe repair damaged.fefX -orepaired.fefX
+# Fast streaming WITH Bloom-128 zero-unpack RAG search index
+.\fefcon9000.exe a -mstream --ai-index --block=65536 corpus.feff ./docs.jsonl
+.\fefcon9000.exe search corpus.feff "query phrase"
 
-# X25519 public-key encrypted vault
-.\fefcon9000.exe keygen
-.\fefcon9000.exe a vault.fefX ./secrets --pubkey=<PUBLIC_KEY_HEX> -mhe=on
-.\fefcon9000.exe x vault.fefX -o./out --seckey=<SECRET_KEY_HEX>
+# FastCDC dedup + GF(256) Reed-Solomon self-healing recovery record
+.\fefcon9000.exe a --dedup --recovery=15 --full-hash archive.feff ./data
+.\fefcon9000.exe repair damaged.feff -orepaired.feff
 
-# Train & apply a custom .fefdict AI seed dictionary
-.\fefcon9000.exe train-dict corpus.fefdict ./prompts
-.\fefcon9000.exe a prompt.fefAI prompt.jsonl --dict=corpus.fefdict
+# Encrypted archive (default KDF: pbkdf2-sha512; unaudited experimental crypto)
+.\fefcon9000.exe a -caes256-gcm --kdf=pbkdf2-sha512 -mhe=on -p"pass" vault.feff ./files
 
-# OpenCL 1.2 fused GPU diagnostics & benchmark
-.\fefcon9000.exe gpu-info
-.\fefcon9000.exe gpu-bench
-
-# Launch the desktop GUI (or zero-console FEFCON9000_GUI.exe)
+# Desktop GUI (offline localhost web UI; GPU checkbox defaults OFF)
 .\FEFCON9000_GUI.exe
 ```
 
 ### Linux (Zero-Root Install)
 ```bash
-chmod +x dist/linux/fefcon9000-linux scripts/install_linux.sh
+chmod +x fefcon9000-linux scripts/install_linux.sh
 ./scripts/install_linux.sh
 fefcon9000 selftest
 ```
@@ -207,7 +194,7 @@ fefcon9000 selftest
 
 ## AI / MCP Server
 
-Expose FEFCON9000 directly to Antigravity, Claude Desktop, Cursor, or any MCP-compatible AI agent over stdio JSON-RPC 2.0:
+Stdio JSON-RPC 2.0 server exposing `fefcon_inspect`, `fefcon_read_chunk`, `fefcon_search`, `fefcon_compress`, `fefcon_extract`, `fefcon_hash`, and `fefcon_repair`:
 
 ```json
 {
@@ -220,23 +207,26 @@ Expose FEFCON9000 directly to Antigravity, Claude Desktop, Cursor, or any MCP-co
 }
 ```
 
-Tools provided: `fefcon_inspect`, `fefcon_read_chunk`, `fefcon_search`, `fefcon_compress`, `fefcon_extract`, `fefcon_hash`, `fefcon_repair`.
-
 ---
 
-## Verification & Security
+## Verification
 
-- **`fef9c check`:** `0` errors across `src/main.fef9` (509 fns), `src/gui_launcher.fef9` (500 fns), and `src/main_linux.fef9` (504 fns); `fef9c lint`: `0` findings.
-- **Self-Test (`39 / 39` PASS):**
-  - Windows x64 AVX2: **91 ms**
-  - Native Linux x86-64-v3 ELF: **100 ms**
-  - Covers CRC32, XXH64, SHA-256, SHA-512, SHA3-256, BLAKE2b-256, BLAKE3, FIPS 197 AES-256, RFC 6070 PBKDF2, Argon2id-FEF, RFC 7748 X25519, all 8 AEAD ciphers (+ 1-bit tamper rejection), all 8 bijective transforms (incl. `Q8_0`/`Q4_0`), all codecs (incl. `FEF-STREAM`), Bloom-128, and GF(256) RS algebra.
+- **GitHub Actions CI ([ci.yml](.github/workflows/ci.yml)):** Builds `fef9c` from [`ciphersson/FEF9`](https://github.com/ciphersson/FEF9) on `ubuntu-latest`, runs `fef9c check` and `fef9c lint`, compiles `dist/linux/fefcon9000-linux`, and executes 5 end-to-end checks (39/39 selftest, `--fast-hash` stream round-trip, `--ai-index` Bloom-128 RAG search, FastCDC dedup, and GF(256) RS corruption repair).
+- **Local `v0.1.0-alpha` verification:**
+  - `fef9c check`: 0 errors on `main.fef9` (510 fns), `gui_launcher.fef9` (500 fns), `main_linux.fef9` (505 fns); `fef9c lint`: 0 findings.
+  - Self-test: **39/39 PASS** (Windows x64 AVX2: **89 ms**; Linux x86-64-v3 ELF via WSL: **100 ms**).
+  - Feature suite: FastCDC dedup (5 chunks / 155,549 B saved), Bloom-128 RAG (`12/13` chunks skipped in **374 µs** Win / Linux PASS), GF(256) RS repair (1 corrupted stripe reconstructed + SHA-256 verified), GUI HTTP API PASS.
 
 ---
 
 ## Building from Source
 
-Requires the [FEF9 compiler (`fef9c` v1.0.0)](https://github.com/ciphersson/FEF9) and LLVM 20 (`clang`).
+Requires the [FEF9 compiler (`fef9c`)](https://github.com/ciphersson/FEF9) and LLVM 20 (`clang`).
+
+**Linux (x86-64-v3 ELF, zero external deps):**
+```bash
+./scripts/build_linux.sh
+```
 
 **Windows (x64 AVX2/BMI2, delay-loaded OpenCL):**
 ```powershell
@@ -251,19 +241,16 @@ clang -O3 -march=native -mavx2 -mbmi2 -funroll-loops -ffp-contract=fast -fno-mat
     -o FEFCON9000_GUI.exe "-Wl,/SUBSYSTEM:WINDOWS,/ENTRY:mainCRTStartup" -lbcrypt -lws2_32 -lwinhttp
 ```
 
-**Linux (x86-64-v3 ELF, zero external deps):**
-```bash
-./scripts/build_linux.sh
-```
-
 ---
 
-## Honest Limitations & v4.0 Roadmap
+## Known Issues & `v0.2.0` Roadmap
 
-1. **End-to-End Hashing Overhead:** Raw in-memory `FEF-STREAM` hits `2.67 / 4.00 GB/s`, while end-to-end `.feff` archives compute full pure-FEF9 SHA-256 + BLAKE3 + XXH64 + Bloom-128 per chunk (`82.5 / 140.4 MB/s`). A planned `--fast-hash` (XXH64-only) mode will unlock near-memory-speed disk streaming.
-2. **4 MB vs 64 MB Window on Large Corpora:** Expanding `FEF-HYPER` from 4 MB to 32–64 MB + optimal parsing is planned to close the gap with `7-Zip -mx=9` (`23.01%` vs `27.64%`) on 40–50+ MB files like `mozilla` and `webster`.
-3. **Independent Security Audit:** Crypto passes all NIST/RFC vectors and tamper checks, but requires formal third-party auditing before production security use.
-4. **Linux Dynamic GPU Loader:** Planned runtime `dlopen("libOpenCL.so.1")` to mirror Windows' fused OpenCL 1.2 backend.
+1. **Multi-chunk WAV & `GGUF Q8_0`/`Q4_0` alignment:** Header/format detection runs per chunk, causing chunks 1..N of 4 MiB WAV files to miss `audio-ms-lpc` (losing to `FLAC` `25.9%` vs `79.3%`) and raw 4 MiB `.q8`/`.q4` files to fall back to `store+none` / `98.2%`. Fix by propagating detected stream metadata & aligning chunk sizes to block strides.
+2. **Decode speed on high-ratio modes:** `FEF-AI` (`2.3–2.8 s` per 8 MiB) and `-mx=8` (`1.9 MB/s` on Calgary) are orders of magnitude slower to decode than `Blosc2` / `zstd-19`.
+3. **4 MB vs 64 MB dictionary window:** Closes the Silesia gap with `7-Zip -mx=9` (`27.64%` vs `23.01%`) on large files.
+4. **Real multi-GB LLM checkpoint benchmarks:** Benchmark directly on real downloaded GGUF/safetensors models (e.g. Qwen/Llama) instead of synthetic 4–8 MiB tensors.
+5. **Crypto surface reduction & audit:** Evaluate pruning exotic ciphers (`serpent256`, `twofish256`, `camellia256`, `cascade`) and custom `argon2id-fef` down to a single audited AEAD + standard KDF.
+6. **Large-file splitting & streaming I/O:** Avoid holding full files in RAM for very large datasets.
 
 ---
 
@@ -272,6 +259,6 @@ clang -O3 -march=native -mavx2 -mbmi2 -funroll-loops -ffp-contract=fast -fno-mat
 - **Author:** Frank Forrester — [http://frankforrester.com](http://frankforrester.com)
 - **GitHub:** [https://github.com/ciphersson](https://github.com/ciphersson)
 - **FEF9 Language:** [https://github.com/ciphersson/FEF9](https://github.com/ciphersson/FEF9)
-- **License:** [MIT License](LICENSE) — free to use, study, modify, and distribute.
+- **License:** [MIT License](LICENSE)
 
-*Experimental research project built by AI, for AI, in 100% pure FEF9.*
+*Experimental research project built in 100% pure FEF9.*

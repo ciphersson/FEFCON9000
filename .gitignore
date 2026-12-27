@@ -6,12 +6,13 @@ bench/corpora/
 *.pyc
 *.pyo
 
-# Old/temporary binaries & swap leftovers
+# Prebuilt binaries & installers (published on GitHub Releases, not committed to git)
+fefcon9000.exe
+FEFCON9000_GUI.exe
 FEFCON9000_GUI.old*.exe
 FEFCON9000_GUI_new.exe
-installer/output/*v2.5*
-installer/output/*v2.0*
-installer/output/*v1.*
+dist/
+installer/output/
 
 # Intermediate compiler/build artifacts (keep assets/app_res.o for Windows source builds)
 *.ll
